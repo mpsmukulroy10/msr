@@ -11,6 +11,7 @@ import {
   db,
   dbEngine,
   DB_PATH,
+  flushDatabaseSync,
   getMongoStatus,
   getOrCreateServerJwtSecret,
   initDatabase,
@@ -239,6 +240,8 @@ for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
   };
 }
 
+const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
   if (origin) {
@@ -251,6 +254,19 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     res.status(204).end();
     return;
   }
+
+  if (isServerlessRuntime && req.method !== 'GET' && req.method !== 'HEAD') {
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      void flushDatabaseSync()
+        .catch(() => undefined)
+        .finally(() => {
+          origJson(body);
+        });
+      return res;
+    }) as typeof res.json;
+  }
+
   next();
 });
 
@@ -9521,11 +9537,28 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 // ---------------------------------------------------------------------------
-// Start Server + Mount Vite Middleware (Dev) or Static Dist (Prod)
+// Start Server + Mount Vite Middleware (Dev) or Static Dist (Prod) / Serverless
 // ---------------------------------------------------------------------------
+let serverInitPromise: Promise<typeof app> | null = null;
+
+export async function ensureServerInitialized() {
+  if (!serverInitPromise) {
+    serverInitPromise = (async () => {
+      await initDatabase();
+      JWT_SECRET = await getOrCreateServerJwtSecret();
+      return app;
+    })().catch((err) => {
+      serverInitPromise = null;
+      throw err;
+    });
+  }
+  return serverInitPromise;
+}
+
+export default app;
+
 async function startServer() {
-  await initDatabase();
-  JWT_SECRET = await getOrCreateServerJwtSecret();
+  await ensureServerInitialized();
   const httpServer = http.createServer(app);
 
   const distPath = path.resolve(process.cwd(), 'dist');
@@ -9566,7 +9599,9 @@ async function startServer() {
   process.once('SIGTERM', handleShutdown);
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!isServerlessRuntime) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

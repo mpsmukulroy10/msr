@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import os from 'os';
 import path from 'path';
 import pg, { type Pool as PgPool, type PoolClient as PgPoolClient } from 'pg';
 import {
@@ -31,7 +32,10 @@ pg.types.setTypeParser(1700, (val: string) => parseFloat(val));
 pg.types.setTypeParser(1114, (val: string) => val);
 pg.types.setTypeParser(1184, (val: string) => val);
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const DATA_DIR = isServerlessRuntime
+  ? path.join(os.tmpdir(), 'sonagrain-data')
+  : path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }

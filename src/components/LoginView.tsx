@@ -87,13 +87,28 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
         headers: { 'Content-Type': 'application/json', 'X-Client-Type': getClientType() },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { error?: string; token?: string; user?: EmployeeUser } = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as { error?: string; token?: string; user?: EmployeeUser };
+        } catch {
+          throw new Error(
+            lang === 'bn'
+              ? `API সার্ভার থেকে সঠিক JSON পাওয়া যায়নি (${res.status})। Node ব্যাকএন্ড (/api/v1/*) চালু আছে কি না যাচাই করুন।`
+              : `Backend API returned non-JSON response (HTTP ${res.status}). Ensure the Node server is running and /api routes are configured.`
+          );
+        }
+      }
       if (!res.ok) {
         if (res.status === 403 && authMode === 'setup') {
           setSetupRequired(false);
           setAuthMode('login');
         }
-        throw new Error(data.error || 'Authentication failed');
+        throw new Error(data.error || `Authentication failed (HTTP ${res.status})`);
+      }
+      if (!data.token || !data.user) {
+        throw new Error('Invalid server response');
       }
       setStoredSession(data.token, data.user);
       onLoginSuccess(data.user);

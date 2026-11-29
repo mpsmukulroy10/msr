@@ -126,7 +126,19 @@ export function sanitizeMongoError(err: unknown): string {
 }
 
 export function getMongoUri(): string {
-  return (process.env.MONGODB_URI || '').trim();
+  let raw = (
+    process.env.MONGODB_URI ||
+    process.env.STORAGE_MONGODB_URI ||
+    process.env.STORAGE_URL ||
+    ''
+  ).trim();
+  if (/^MONGODB_URI\s*=/i.test(raw)) {
+    raw = raw.replace(/^MONGODB_URI\s*=/i, '').trim();
+  }
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  return raw;
 }
 
 export function resolveMongoDbName(uri: string): string {
@@ -220,7 +232,7 @@ export async function connectMongoose(): Promise<typeof mongoose | null> {
     } catch (err) {
       statusState.connected = false;
       statusState.error = sanitizeMongoError(err);
-      console.error('Mongoose connection failed:', statusState.error);
+      console.warn('MongoDB connection unavailable (using local SQLite fallback):', statusState.error);
       return null;
     } finally {
       connectPromise = null;
