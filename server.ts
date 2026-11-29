@@ -9569,7 +9569,8 @@ async function startServer() {
       fs.existsSync(path.join(distPath, 'index.html')));
 
   if (!isProdMode) {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
