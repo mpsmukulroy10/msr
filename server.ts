@@ -20,13 +20,16 @@ import {
   syncPostgresSequences,
 } from './server/db.ts';
 import {
+  claimAdminSetupMongo,
   createEmployeeMongo,
   findEmployeeByEmailMongo,
   findEmployeeByIdMongo,
   formatUtcDateTime,
   getEmployeeWithPermissionsMongo,
+  isAdminSetupRequiredMongo,
   isMongooseConnected,
   listEmployeesAndRbacMongo,
+  markAdminSetupClaimedMongo,
   updateEmployeeLastLoginMongo,
   updateEmployeeMongo,
   updateEmployeePasswordMongo,
@@ -291,6 +294,147 @@ app.get('/api/v1/speed-probe', async (req, res) => {
 // ---------------------------------------------------------------------------
 // 1. Authentication & Session
 // ---------------------------------------------------------------------------
+async function isAdminSetupRequired(): Promise<boolean> {
+  if ((process.env.ADMIN_EMAIL || '').trim() || (process.env.ADMIN_PASSWORD || '').trim()) {
+    return false;
+  }
+  if (isMongooseConnected()) {
+    return isAdminSetupRequiredMongo();
+  }
+  const claimed = (await db
+    .prepare("SELECT meta_value FROM app_meta WHERE meta_key = 'admin_setup_claimed'")
+    .get()) as { meta_value?: string } | undefined;
+  if (claimed?.meta_value === '1') return false;
+
+  const empCount = Number(((await db.prepare('SELECT COUNT(*) as c FROM employees').get()) as { c: number }).c);
+  if (empCount === 0) return true;
+
+  const emp1 = (await db
+    .prepare('SELECT id, email, password_hash, last_login_at FROM employees WHERE id = 1')
+    .get()) as { id: number; email: string; password_hash: string; last_login_at?: string | null } | undefined;
+
+  return Boolean(
+    emp1 &&
+      emp1.email === 'admin@gmail.com' &&
+      !emp1.last_login_at &&
+      bcrypt.compareSync('admin', emp1.password_hash)
+  );
+}
+
+async function markAdminSetupClaimed(): Promise<void> {
+  if (isMongooseConnected()) {
+    await markAdminSetupClaimedMongo();
+  }
+  await db
+    .prepare("INSERT OR REPLACE INTO app_meta (meta_key, meta_value) VALUES ('admin_setup_claimed', '1')")
+    .run();
+}
+
+app.get('/api/v1/auth/setup-status', async (_req, res) => {
+  const setup_required = await isAdminSetupRequired();
+  res.json({ setup_required });
+});
+
+app.post('/api/v1/auth/setup-admin', async (req, res) => {
+  const allowed = await isAdminSetupRequired();
+  if (!allowed) {
+    res.status(403).json({ error: 'Admin account is already configured. Please sign in.' });
+    return;
+  }
+
+  const { full_name, email, password } = req.body as {
+    full_name?: unknown;
+    email?: unknown;
+    password?: unknown;
+  };
+  if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password.trim()) {
+    res.status(400).json({ error: 'Admin email and password are required' });
+    return;
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    res.status(400).json({ error: 'Please enter a valid email address' });
+    return;
+  }
+
+  const cleanPassword = password.trim();
+  if (cleanPassword.length < 6) {
+    res.status(400).json({ error: 'Password must be at least 6 characters' });
+    return;
+  }
+
+  const cleanName = typeof full_name === 'string' && full_name.trim() ? full_name.trim() : 'Admin';
+  const passwordHash = bcrypt.hashSync(cleanPassword, 10);
+  const nowStr = formatUtcDateTime();
+
+  try {
+    if (isMongooseConnected()) {
+      const saved = await claimAdminSetupMongo({
+        full_name: cleanName,
+        email: cleanEmail,
+        password_hash: passwordHash,
+      });
+      await db
+        .prepare(
+          'INSERT OR REPLACE INTO employees (id, employee_code, full_name, email, phone, password_hash, role_id, is_active, last_login_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          saved.id,
+          saved.employee_code,
+          saved.full_name,
+          saved.email,
+          saved.phone,
+          saved.password_hash,
+          saved.role_id,
+          saved.is_active,
+          saved.last_login_at,
+          saved.created_at
+        );
+      await db
+        .prepare("INSERT OR REPLACE INTO app_meta (meta_key, meta_value) VALUES ('admin_setup_claimed', '1')")
+        .run();
+    } else {
+      const existing1 = (await db.prepare('SELECT id FROM employees WHERE id = 1').get()) as { id: number } | undefined;
+      if (existing1) {
+        await db
+          .prepare('UPDATE employees SET full_name = ?, email = ?, password_hash = ?, role_id = 1, is_active = 1, last_login_at = ? WHERE id = 1')
+          .run(cleanName, cleanEmail, passwordHash, nowStr);
+      } else {
+        await db
+          .prepare(
+            'INSERT INTO employees (id, employee_code, full_name, email, phone, password_hash, role_id, is_active, last_login_at) VALUES (1, ?, ?, ?, ?, ?, 1, 1, ?)'
+          )
+          .run('EMP-001', cleanName, cleanEmail, '+880 1711-000000', passwordHash, nowStr);
+      }
+      await markAdminSetupClaimed();
+    }
+
+    const user = (await getEmployeeWithPermissions(1))!;
+    const token = jwt.sign({ sub: user.id, role: user.role_code }, JWT_SECRET, { expiresIn: '24h' });
+
+    await writeAuditLog({
+      employeeId: user.id,
+      employeeName: user.full_name,
+      action: 'ADMIN_SETUP_CLAIMED',
+      entityType: 'EMPLOYEE',
+      entityId: user.employee_code,
+      afterObj: { full_name: user.full_name, email: user.email },
+      ipAddress: req.ip,
+      deviceType: (req.headers['x-client-type'] as string) || 'WEB_PWA',
+    });
+
+    res.status(201).json({ token, user });
+  } catch (err) {
+    const msg = (err as Error).message;
+    if (msg.startsWith('ALREADY_CLAIMED:')) {
+      res.status(403).json({ error: msg.replace('ALREADY_CLAIMED:', '') });
+      return;
+    }
+    res.status(400).json({ error: msg });
+  }
+});
+
 app.post('/api/v1/auth/login', async (req, res) => {
   const { email, password } = req.body as { email?: unknown; password?: unknown };
   if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
@@ -318,6 +462,7 @@ app.post('/api/v1/auth/login', async (req, res) => {
   } else {
     await db.prepare("UPDATE employees SET last_login_at = datetime('now') WHERE id = ?").run(emp.id);
   }
+  await markAdminSetupClaimed();
 
   const user = (await getEmployeeWithPermissions(emp.id))!;
   const token = jwt.sign({ sub: user.id, role: user.role_code }, JWT_SECRET, { expiresIn: '24h' });
@@ -375,6 +520,7 @@ app.post('/api/v1/auth/change-password', authenticate, async (req: AuthedRequest
     await updateEmployeePasswordMongo(emp.id, nextHash);
   }
   await db.prepare('UPDATE employees SET password_hash = ? WHERE id = ?').run(nextHash, emp.id);
+  await markAdminSetupClaimed();
 
   await writeAuditLog({
     employeeId: req.user!.id,

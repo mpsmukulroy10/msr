@@ -598,3 +598,87 @@ export async function getOrCreateJwtSecretMongo(): Promise<string | null> {
   const stored = await AppMetaModel.findOne({ meta_key: 'jwt_secret' }).lean<AppMetaDoc>().exec();
   return stored?.meta_value || generated;
 }
+
+export async function isAdminSetupRequiredMongo(): Promise<boolean> {
+  if (!isMongooseConnected()) return false;
+  if ((process.env.ADMIN_EMAIL || '').trim() || (process.env.ADMIN_PASSWORD || '').trim()) {
+    return false;
+  }
+  const claimed = await AppMetaModel.findOne({ meta_key: 'admin_setup_claimed' }).lean<AppMetaDoc>().exec();
+  if (claimed?.meta_value === '1') return false;
+
+  const empCount = await EmployeeModel.countDocuments();
+  if (empCount === 0) return true;
+
+  const emp1 = await EmployeeModel.findOne({ id: 1 }).lean<EmployeeDoc>().exec();
+  return Boolean(
+    emp1 &&
+      emp1.email === 'admin@gmail.com' &&
+      !emp1.last_login_at &&
+      bcrypt.compareSync('admin', emp1.password_hash)
+  );
+}
+
+export async function markAdminSetupClaimedMongo(): Promise<void> {
+  if (!isMongooseConnected()) return;
+  await AppMetaModel.updateOne(
+    { meta_key: 'admin_setup_claimed' },
+    { $set: { meta_value: '1' } },
+    { upsert: true }
+  );
+}
+
+export async function claimAdminSetupMongo(input: {
+  full_name: string;
+  email: string;
+  password_hash: string;
+}): Promise<EmployeeDoc> {
+  if (!isMongooseConnected()) {
+    throw new Error('Mongoose is not connected');
+  }
+  const allowed = await isAdminSetupRequiredMongo();
+  if (!allowed) {
+    throw new Error('ALREADY_CLAIMED:Admin account is already configured. Please sign in.');
+  }
+
+  await seedMongooseAuthIfEmpty();
+
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanName = input.full_name.trim() || 'Admin';
+
+  const duplicate = await EmployeeModel.findOne({ email: cleanEmail, id: { $ne: 1 } }).lean<EmployeeDoc>().exec();
+  if (duplicate) {
+    throw new Error('Another employee already uses this email');
+  }
+
+  const nowStr = formatUtcDateTime();
+  const updated = await EmployeeModel.findOneAndUpdate(
+    { id: 1 },
+    {
+      $set: {
+        employee_code: 'EMP-001',
+        full_name: cleanName,
+        email: cleanEmail,
+        password_hash: input.password_hash,
+        role_id: 1,
+        is_active: 1,
+        last_login_at: nowStr,
+      },
+      $setOnInsert: {
+        id: 1,
+        phone: '+880 1711-000000',
+        created_at: nowStr,
+      },
+    },
+    { new: true, upsert: true }
+  )
+    .lean<EmployeeDoc>()
+    .exec();
+
+  await markAdminSetupClaimedMongo();
+  if (!updated) {
+    throw new Error('Failed to save Admin account');
+  }
+  return updated;
+}
+

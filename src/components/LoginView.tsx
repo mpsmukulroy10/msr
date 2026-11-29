@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Lock, Mail, ArrowRight, Server } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Lock, Mail, ArrowRight, Server, User, UserPlus } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
   getApiBaseUrl,
@@ -22,12 +22,35 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
   const activeCompany = company || getActiveCompanySettings();
   const companyTitle = lang === 'bn' ? activeCompany.company_name_bn : activeCompany.company_name_en;
   const companyAddress = lang === 'bn' ? activeCompany.address_bn : activeCompany.address_en;
+
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'setup'>('login');
+  const [fullName, setFullName] = useState('Admin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showServerBox, setShowServerBox] = useState(false);
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl());
+
+  useEffect(() => {
+    let active = true;
+    fetch(resolveApiUrl('/api/v1/auth/setup-status'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { setup_required?: boolean } | null) => {
+        if (!active || !data) return;
+        const needed = Boolean(data.setup_required);
+        setSetupRequired(needed);
+        if (needed) {
+          setAuthMode('setup');
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [serverUrl]);
 
   const handleSaveServerUrl = () => {
     const saved = setApiBaseUrl(serverUrl);
@@ -39,15 +62,37 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (authMode === 'setup') {
+      if (password.trim().length < 6) {
+        setError(lang === 'bn' ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'Password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
-      const res = await fetch(resolveApiUrl('/api/v1/auth/login'), {
+      const endpoint = authMode === 'setup' ? '/api/v1/auth/setup-admin' : '/api/v1/auth/login';
+      const payload =
+        authMode === 'setup'
+          ? { full_name: fullName.trim() || 'Admin', email, password }
+          : { email, password };
+
+      const res = await fetch(resolveApiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Client-Type': getClientType() },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 403 && authMode === 'setup') {
+          setSetupRequired(false);
+          setAuthMode('login');
+        }
         throw new Error(data.error || 'Authentication failed');
       }
       setStoredSession(data.token, data.user);
@@ -156,10 +201,78 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
           </div>
         )}
 
+        {setupRequired && (
+          <div className="mb-4 space-y-3">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('setup');
+                  setError('');
+                }}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  authMode === 'setup'
+                    ? 'bg-slate-900 text-white dark:bg-amber-600'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'bn' ? 'প্রথমবার সেটআপ' : 'First-Time Setup'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setError('');
+                }}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  authMode === 'login'
+                    ? 'bg-slate-900 text-white dark:bg-amber-600'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'bn' ? 'লগইন করুন' : 'Sign In'}</span>
+              </button>
+            </div>
+
+            {authMode === 'setup' && (
+              <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+                {lang === 'bn'
+                  ? 'প্রথমবার ওয়েবসাইটে প্রবেশের জন্য আপনার অ্যাডমিন ইমেইল ও পাসওয়ার্ড সেট করে সেভ করুন।'
+                  : 'Set and save your Admin email and password for first-time access.'}
+              </div>
+            )}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
+          {authMode === 'setup' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {lang === 'bn' ? 'অ্যাডমিনের নাম' : 'Admin Name'}
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                  placeholder="Admin"
+                />
+              </div>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {t('login.email')}
+              {authMode === 'setup'
+                ? lang === 'bn'
+                  ? 'নতুন অ্যাডমিন ইমেইল'
+                  : 'Admin Email'
+                : t('login.email')}
             </label>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -176,19 +289,43 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {t('login.password')}
+              {authMode === 'setup'
+                ? lang === 'bn'
+                  ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)'
+                  : 'New Password (min 6 chars)'
+                : t('login.password')}
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="password"
                 required
+                minLength={authMode === 'setup' ? 6 : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
               />
             </div>
           </div>
+
+          {authMode === 'setup' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm Password'}
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                />
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="p-3 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
@@ -201,7 +338,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
             disabled={loading}
             className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-amber-600 dark:hover:bg-amber-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 active:scale-[0.99]"
           >
-            <span>{loading ? t('login.signingIn') : t('login.signIn')}</span>
+            <span>
+              {loading
+                ? authMode === 'setup'
+                  ? lang === 'bn'
+                    ? 'সেভ হচ্ছে...'
+                    : 'Saving...'
+                  : t('login.signingIn')
+                : authMode === 'setup'
+                ? lang === 'bn'
+                  ? 'ইমেইল ও পাসওয়ার্ড সেভ করে প্রবেশ করুন'
+                  : 'Save & Sign In'
+                : t('login.signIn')}
+            </span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
