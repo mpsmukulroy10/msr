@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Mail, ArrowRight, Server, User, UserPlus } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Lock, Mail, Server, User, UserPlus } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
   getApiBaseUrl,
@@ -10,6 +10,7 @@ import {
   setStoredSession,
 } from '../services/api';
 import { getActiveCompanySettings } from '../utils/companySettings';
+import { applyThemePalette, getStoredThemePalette, THEME_PALETTES, type ThemePaletteId } from '../utils/themePalette';
 import type { CompanySettings, EmployeeUser } from '../types/erp';
 
 interface LoginViewProps {
@@ -19,9 +20,10 @@ interface LoginViewProps {
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company }) => {
   const { lang, setLang, t } = useI18n();
+  const isBn = lang === 'bn';
   const activeCompany = company || getActiveCompanySettings();
-  const companyTitle = lang === 'bn' ? activeCompany.company_name_bn : activeCompany.company_name_en;
-  const companyAddress = lang === 'bn' ? activeCompany.address_bn : activeCompany.address_en;
+  const companyTitle = isBn ? activeCompany.company_name_bn : activeCompany.company_name_en;
+  const companyAddress = isBn ? activeCompany.address_bn : activeCompany.address_en;
 
   const [setupRequired, setSetupRequired] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'setup'>('login');
@@ -29,10 +31,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showServerBox, setShowServerBox] = useState(false);
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl());
+  const [themePalette, setThemePalette] = useState<ThemePaletteId>(() => getStoredThemePalette());
+
+  const handleSelectTheme = (id: ThemePaletteId) => {
+    const applied = applyThemePalette(id);
+    setThemePalette(applied);
+  };
 
   useEffect(() => {
     let active = true;
@@ -65,11 +74,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
 
     if (authMode === 'setup') {
       if (password.trim().length < 6) {
-        setError(lang === 'bn' ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'Password must be at least 6 characters.');
+        setError(isBn ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'Password must be at least 6 characters.');
         return;
       }
       if (password !== confirmPassword) {
-        setError(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
+        setError(isBn ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
         return;
       }
     }
@@ -94,7 +103,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
           data = JSON.parse(rawText) as { error?: string; token?: string; user?: EmployeeUser };
         } catch {
           throw new Error(
-            lang === 'bn'
+            isBn
               ? `API সার্ভার থেকে সঠিক JSON পাওয়া যায়নি (${res.status})। Node ব্যাকএন্ড (/api/v1/*) চালু আছে কি না যাচাই করুন।`
               : `Backend API returned non-JSON response (HTTP ${res.status}). Ensure the Node server is running and /api routes are configured.`
           );
@@ -119,256 +128,358 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
     }
   };
 
+  const pillars = isBn
+    ? [
+        { num: '01.', title: 'মাল্টি-গোডাউন ও ৪-ওজন অডিট', desc: 'স্কেল, ছাঁট, আর্দ্রতা ও গোডাউন গ্রহণ মিলিয়ে স্বচ্ছ মজুদ নিয়ন্ত্রণ' },
+        { num: '02.', title: 'সিদ্ধ ও আতপ মিলিং কস্টিং', desc: 'ব্যাচভিত্তিক চাল, খুদ, তুষ ও কুঁড়ার নিখুঁত উৎপাদন হিসাব' },
+        { num: '03.', title: 'ডাবল-এন্ট্রি হিসাব ও লেজার', desc: 'কাস্টমার, সাপ্লায়ার বকেয়া, অগ্রিম, ক্যাশবুক ও লাভ-ক্ষতি রিপোর্ট' },
+      ]
+    : [
+        { num: '01.', title: 'Multi-Godown & 4-Weight Audit', desc: 'Reconcile weighbridge, deduction, moisture, and godown intake seamlessly' },
+        { num: '02.', title: 'Siddho & Atap Milling Costing', desc: 'Batch-level yield recovery, by-products, and true unit cost per kg' },
+        { num: '03.', title: 'Double-Entry Accounts & Ledgers', desc: 'Customer and supplier dues, advances, cashbook, and financial statements' },
+      ];
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col justify-center items-center px-3.5 py-6 sm:px-4 sm:py-12">
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-xl p-5 sm:p-8 shadow-sm">
-        <div className="flex items-start justify-between gap-3 mb-6">
-          <div className="flex items-center gap-3 min-w-0">
-            {activeCompany.logo_data_url ? (
-              <img
-                src={activeCompany.logo_data_url}
-                alt={companyTitle || 'Company Logo'}
-                className="w-11 h-11 rounded-xl bg-white border border-slate-200 dark:border-slate-700 object-contain p-1 shrink-0"
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-xl bg-slate-900 dark:bg-amber-600 flex items-center justify-center text-amber-400 dark:text-white font-display font-bold text-base shrink-0">
-                {activeCompany.short_code || 'SG'}
+    <div className="min-h-screen bg-[var(--theme-canvas-light)] dark:bg-[var(--theme-canvas-dark)] flex flex-col justify-center items-center px-3.5 py-6 sm:px-6 sm:py-10">
+      <div className="w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-lg grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Showcase Panel */}
+        <div className="relative lg:col-span-5 bg-[var(--theme-hero-bg)] text-white p-7 sm:p-9 flex flex-col justify-between overflow-hidden">
+          {/* Subtle architectural grain motif */}
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -bottom-12 w-72 h-72 text-amber-400/15"
+            viewBox="0 0 200 200"
+            fill="none"
+          >
+            <circle cx="100" cy="100" r="90" stroke="currentColor" strokeWidth="1.5" />
+            <circle cx="100" cy="100" r="64" stroke="currentColor" strokeWidth="1.2" />
+            <circle cx="100" cy="100" r="38" stroke="currentColor" strokeWidth="1.2" />
+            <path d="M100 10V190M10 100H190" stroke="currentColor" strokeWidth="1" />
+          </svg>
+
+          <div className="relative space-y-6">
+            <div className="flex items-center gap-3.5">
+              {activeCompany.logo_data_url ? (
+                <img
+                  src={activeCompany.logo_data_url}
+                  alt={companyTitle || 'Company Logo'}
+                  className="w-12 h-12 rounded-xl bg-white border border-white/20 object-contain p-1 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-amber-600 text-white border border-white/15 flex items-center justify-center font-display font-bold text-lg shrink-0 shadow-sm">
+                  {activeCompany.short_code || 'SG'}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-lg font-display font-bold tracking-tight text-white truncate">
+                  {companyTitle || t('app.brandFull')}
+                </div>
+                {companyAddress && (
+                  <div className="text-xs text-slate-300 truncate">{companyAddress}</div>
+                )}
               </div>
-            )}
-            <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-display font-semibold text-slate-900 dark:text-white truncate">
-                {companyTitle || t('app.brandFull')}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <h2 className="text-xl sm:text-2xl font-display font-semibold text-white leading-snug">
+                {isBn
+                  ? 'আধুনিক রাইস মিল অপারেশন ও হিসাব ব্যবস্থাপনা'
+                  : 'Precision Rice Mill Operations & Accounting'}
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
                 {t('app.subtitle')}
               </p>
-              {companyAddress && (
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
-                  {companyAddress}
-                </p>
-              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isNativeAndroid() && (
-              <button
-                type="button"
-                onClick={() => setShowServerBox((v) => !v)}
-                className="min-h-[34px] p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                title={lang === 'bn' ? 'সার্ভার সেটিংস' : 'Server URL'}
-              >
-                <Server className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <div
-              className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5 shrink-0"
-              role="group"
-              aria-label="Language"
-            >
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  lang === 'en'
-                    ? 'bg-slate-900 text-white dark:bg-amber-600'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('bn')}
-                className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  lang === 'bn'
-                    ? 'bg-slate-900 text-white dark:bg-amber-600'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                বাংলা
-              </button>
-            </div>
+          <div className="relative hidden lg:block space-y-4 pt-8 mt-8 border-t border-[var(--theme-hero-border)]">
+            {pillars.map((p) => (
+              <div key={p.num} className="space-y-0.5">
+                <div className="text-xs font-semibold text-amber-300">
+                  <span className="font-mono mr-1.5">{p.num}</span>
+                  <span className="text-white">{p.title}</span>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-relaxed pl-6">{p.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
 
-        {showServerBox && (
-          <div className="mb-4 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              {lang === 'bn' ? 'সার্ভার ঠিকানা (Server URL)' : 'Server URL'}
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="url"
-                value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="https://..."
-                className="flex-1 min-h-[40px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
-              <button
-                type="button"
-                onClick={handleSaveServerUrl}
-                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-amber-600 text-white text-xs font-semibold"
-              >
-                {t('common.save')}
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Right Sign-In Panel */}
+        <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-center">
+          <div className="max-w-md w-full mx-auto space-y-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h1 className="text-xl font-display font-bold text-slate-900 dark:text-white">
+                  {authMode === 'setup'
+                    ? isBn
+                      ? 'প্রথমবার অ্যাডমিন সেটআপ'
+                      : 'First-Time Admin Setup'
+                    : isBn
+                    ? 'সিস্টেমে লগইন করুন'
+                    : 'Sign in to Workspace'}
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {authMode === 'setup'
+                    ? isBn
+                      ? 'নিরাপদ প্রবেশের জন্য আপনার অ্যাডমিন ইমেইল ও পাসওয়ার্ড তৈরি করুন'
+                      : 'Create your administrator credentials to initialize the workspace'
+                    : isBn
+                    ? 'আপনার কর্মচারী ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন'
+                    : 'Enter your employee email and password to continue'}
+                </p>
+              </div>
 
-        {setupRequired && (
-          <div className="mb-4 space-y-3">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('setup');
-                  setError('');
-                }}
-                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                  authMode === 'setup'
-                    ? 'bg-slate-900 text-white dark:bg-amber-600'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                <UserPlus className="w-3.5 h-3.5 shrink-0" />
-                <span>{lang === 'bn' ? 'প্রথমবার সেটআপ' : 'First-Time Setup'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setError('');
-                }}
-                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                  authMode === 'login'
-                    ? 'bg-slate-900 text-white dark:bg-amber-600'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>{lang === 'bn' ? 'লগইন করুন' : 'Sign In'}</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isNativeAndroid() && (
+                  <button
+                    type="button"
+                    onClick={() => setShowServerBox((v) => !v)}
+                    className="min-h-[36px] p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    title={isBn ? 'সার্ভার সেটিংস' : 'Server URL'}
+                  >
+                    <Server className="w-4 h-4" />
+                  </button>
+                )}
+                <div
+                  className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-0.5 shrink-0"
+                  role="group"
+                  aria-label="Language"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setLang('en')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      lang === 'en'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLang('bn')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      lang === 'bn'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    বাংলা
+                  </button>
+                </div>
+              </div>
             </div>
 
-            {authMode === 'setup' && (
-              <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
-                {lang === 'bn'
-                  ? 'প্রথমবার ওয়েবসাইটে প্রবেশের জন্য আপনার অ্যাডমিন ইমেইল ও পাসওয়ার্ড সেট করে সেভ করুন।'
-                  : 'Set and save your Admin email and password for first-time access.'}
+            {showServerBox && (
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {isBn ? 'সার্ভার ঠিকানা (Server URL)' : 'Server URL'}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 min-h-[42px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveServerUrl}
+                    className="min-h-[42px] px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                  >
+                    {t('common.save')}
+                  </button>
+                </div>
               </div>
             )}
-          </div>
-        )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {authMode === 'setup' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {lang === 'bn' ? 'অ্যাডমিনের নাম' : 'Admin Name'}
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
-                  placeholder="Admin"
-                />
+            {setupRequired && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('setup');
+                      setError('');
+                    }}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                      authMode === 'setup'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isBn ? 'প্রথমবার সেটআপ' : 'First-Time Setup'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setError('');
+                    }}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                      authMode === 'login'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isBn ? 'লগইন করুন' : 'Sign In'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {authMode === 'setup' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    {isBn ? 'অ্যাডমিনের নাম' : 'Admin Name'}
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      placeholder="Admin"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  {authMode === 'setup'
+                    ? isBn
+                      ? 'নতুন অ্যাডমিন ইমেইল'
+                      : 'Admin Email'
+                    : t('login.email')}
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    placeholder="email@example.com"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  {authMode === 'setup'
+                    ? isBn
+                      ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)'
+                      : 'New Password (min 6 chars)'
+                    : t('login.password')}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={authMode === 'setup' ? 6 : undefined}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full min-h-[46px] pl-10 pr-11 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {authMode === 'setup' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    {isBn ? 'পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm Password'}
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300 font-medium">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm disabled:opacity-60 active:scale-[0.99]"
+              >
+                <span>
+                  {loading
+                    ? authMode === 'setup'
+                      ? isBn
+                        ? 'সেভ হচ্ছে...'
+                        : 'Saving...'
+                      : t('login.signingIn')
+                    : authMode === 'setup'
+                    ? isBn
+                      ? 'ইমেইল ও পাসওয়ার্ড সেভ করে প্রবেশ করুন'
+                      : 'Save & Sign In'
+                    : t('login.signIn')}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {isBn ? 'থিম কালার পরিবর্তন করুন' : 'Color Theme'}
+              </span>
+              <div className="flex items-center gap-2" role="group" aria-label={isBn ? 'থিম কালার নির্বাচন' : 'Select theme color'}>
+                {THEME_PALETTES.map((p) => {
+                  const selected = themePalette === p.id;
+                  const label = isBn ? p.nameBn : p.nameEn;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleSelectTheme(p.id)}
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={selected}
+                      className={`w-5 h-5 rounded-full transition-transform ${
+                        selected
+                          ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900 scale-110'
+                          : 'opacity-75 hover:opacity-100 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: p.swatchHex }}
+                    />
+                  );
+                })}
               </div>
             </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {authMode === 'setup'
-                ? lang === 'bn'
-                  ? 'নতুন অ্যাডমিন ইমেইল'
-                  : 'Admin Email'
-                : t('login.email')}
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
-                placeholder="email@example.com"
-              />
-            </div>
           </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {authMode === 'setup'
-                ? lang === 'bn'
-                  ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)'
-                  : 'New Password (min 6 chars)'
-                : t('login.password')}
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                minLength={authMode === 'setup' ? 6 : undefined}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
-              />
-            </div>
-          </div>
-
-          {authMode === 'setup' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm Password'}
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full min-h-[46px] pl-10 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-600"
-                />
-              </div>
-            </div>
-          )}
-
-          {error && (
-            <div className="p-3 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-amber-600 dark:hover:bg-amber-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 active:scale-[0.99]"
-          >
-            <span>
-              {loading
-                ? authMode === 'setup'
-                  ? lang === 'bn'
-                    ? 'সেভ হচ্ছে...'
-                    : 'Saving...'
-                  : t('login.signingIn')
-                : authMode === 'setup'
-                ? lang === 'bn'
-                  ? 'ইমেইল ও পাসওয়ার্ড সেভ করে প্রবেশ করুন'
-                  : 'Save & Sign In'
-                : t('login.signIn')}
-            </span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </form>
+        </div>
       </div>
     </div>
   );

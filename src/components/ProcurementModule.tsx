@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Copy, Eye, FileText, MessageSquare, Package, Phone, Plus, QrCode, RotateCcw, Search, Send, Split, Sun, Tag, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, Eye, FileText, MessageSquare, Package, Paperclip, Phone, Plus, Printer, QrCode, RotateCcw, Search, Send, Split, Sun, Tag, Trash2, Upload, X, ZoomIn } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiGet, apiMutate } from '../services/api';
-import type { Account, InventoryLot, ItemMaster, PaddyPurchase, PaddyPurchaseReturn, Party, SmsNotificationResult, Warehouse, WeighbridgeMode } from '../types/erp';
+import type { Account, InventoryLot, ItemMaster, PaddyPurchase, PaddyPurchaseDocument, PaddyPurchaseDocumentType, PaddyPurchaseReturn, Party, SmsNotificationResult, Warehouse, WeighbridgeMode } from '../types/erp';
+import { formatFileSize, getPurchaseDocTypeLabel, PendingPurchaseDocument, PURCHASE_DOC_TYPE_OPTIONS, readAndCompressPurchaseFiles } from '../utils/purchaseDocs';
 import { exportPurchaseReturnSlipPdf, exportWeighbridgeSlipPdf, generateQrDataUrl } from '../utils/reports';
 import { buildSmsHref, buildWhatsAppHref, formatPaddyPurchaseMessage, normalizeBdPhone } from '../utils/smsMessage';
 import { SupplierBagLedgerPanel } from './SupplierBagLedgerPanel';
@@ -132,6 +133,192 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
     account_id: 0,
     notes: '',
   });
+
+  // Multiple Purchase Documents (Scale Slips / Challans / Moisture / Photos)
+  const [pendingDocs, setPendingDocs] = useState<PendingPurchaseDocument[]>([]);
+  const [defaultDocType, setDefaultDocType] = useState<PaddyPurchaseDocumentType>('SCALE_SLIP');
+  const [docProcessing, setDocProcessing] = useState(false);
+  const [docDragActive, setDocDragActive] = useState(false);
+
+  // Document Gallery & Management Modal for saved purchases
+  const [docsModalPurchase, setDocsModalPurchase] = useState<PaddyPurchase | null>(null);
+  const [docsModalList, setDocsModalList] = useState<PaddyPurchaseDocument[]>([]);
+  const [docsModalLoading, setDocsModalLoading] = useState(false);
+  const [docsModalUploading, setDocsModalUploading] = useState(false);
+  const [docsModalDocType, setDocsModalDocType] = useState<PaddyPurchaseDocumentType>('SCALE_SLIP');
+  const [docsModalDragActive, setDocsModalDragActive] = useState(false);
+  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<number | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<number | null>(null);
+  const [docsLightboxDoc, setDocsLightboxDoc] = useState<{
+    title: string;
+    file_name: string;
+    mime_type: string;
+    data_url: string;
+    doc_type?: string;
+  } | null>(null);
+
+  const handleSelectPendingFiles = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0) return;
+    const remainingSlots = Math.max(0, 10 - pendingDocs.length);
+    if (remainingSlots <= 0) {
+      onNotify(
+        isBn ? 'একবারে সর্বোচ্চ ১০টি ডকুমেন্ট সংযুক্ত করা যায় (সংরক্ষণের পর আরও যোগ করতে পারবেন)।' : 'Maximum 10 documents per initial save (you can add more after saving).',
+        'warn'
+      );
+      return;
+    }
+    setDocProcessing(true);
+    try {
+      const sliced = Array.from(files).slice(0, remainingSlots);
+      const { docs, warnings } = await readAndCompressPurchaseFiles(sliced, defaultDocType, isBn);
+      if (docs.length > 0) {
+        setPendingDocs((prev) => [...prev, ...docs]);
+      }
+      if (warnings.length > 0) {
+        onNotify(warnings[0], 'warn');
+      } else if (Array.from(files).length > remainingSlots) {
+        onNotify(
+          isBn ? 'সর্বোচ্চ ১০টি সীমার কারণে কিছু ফাইল বাদ দেওয়া হয়েছে।' : 'Some files were skipped due to the 10-document batch limit.',
+          'warn'
+        );
+      }
+    } finally {
+      setDocProcessing(false);
+    }
+  };
+
+  const openDocsModal = async (p: PaddyPurchase) => {
+    setDocsModalPurchase(p);
+    setDocsModalList([]);
+    setConfirmDeleteDocId(null);
+    setDocsModalLoading(true);
+    try {
+      const res = await apiGet<{ purchase_id: number; purchase_no: string; documents: PaddyPurchaseDocument[] }>(
+        `/api/v1/paddy-purchases/${p.id}/documents`,
+        `cache_purchase_docs_${p.id}`
+      );
+      setDocsModalList(res.documents || []);
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDocsModalLoading(false);
+    }
+  };
+
+  const handleUploadDocsToExisting = async (files: FileList | File[] | null) => {
+    if (!docsModalPurchase || !files || files.length === 0) return;
+    const remainingSlots = Math.max(0, 20 - docsModalList.length);
+    if (remainingSlots <= 0) {
+      onNotify(isBn ? 'প্রতিটি ক্রয়ে সর্বোচ্চ ২০টি ডকুমেন্ট রাখা যায়।' : 'Maximum 20 documents allowed per purchase.', 'warn');
+      return;
+    }
+    setDocsModalUploading(true);
+    try {
+      const sliced = Array.from(files).slice(0, Math.min(10, remainingSlots));
+      const { docs, warnings } = await readAndCompressPurchaseFiles(sliced, docsModalDocType, isBn);
+      if (warnings.length > 0) {
+        onNotify(warnings[0], 'warn');
+      }
+      if (docs.length === 0) return;
+      const res = await apiMutate<{ purchase_id: number; documents: PaddyPurchaseDocument[] }>({
+        endpoint: `/api/v1/paddy-purchases/${docsModalPurchase.id}/documents`,
+        method: 'POST',
+        payload: {
+          documents: docs.map(({ doc_type, title, file_name, mime_type, file_size, data_url }) => ({
+            doc_type,
+            title,
+            file_name,
+            mime_type,
+            file_size,
+            data_url,
+          })),
+        },
+        module: 'Paddy Purchase Document',
+        summary: `Add ${docs.length} document(s) to ${docsModalPurchase.purchase_no}`,
+      });
+      if (res.offlineQueued) {
+        onNotify(isBn ? 'অফলাইন: ডকুমেন্ট সিঙ্ক কিউতে জমা হয়েছে।' : 'Offline: Document upload queued for sync.', 'warn');
+      } else {
+        setDocsModalList(res.data?.documents || []);
+        onNotify(
+          isBn ? `${docs.length}টি ডকুমেন্ট সফলভাবে যুক্ত হয়েছে।` : `${docs.length} document(s) uploaded successfully.`,
+          'ok'
+        );
+        onRefresh();
+      }
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDocsModalUploading(false);
+    }
+  };
+
+  const handleDeleteExistingDoc = async (docId: number) => {
+    if (!docsModalPurchase) return;
+    setDeletingDocId(docId);
+    try {
+      const res = await apiMutate<{ deleted: boolean; id: number }>({
+        endpoint: `/api/v1/paddy-purchases/${docsModalPurchase.id}/documents/${docId}`,
+        method: 'DELETE',
+        payload: {},
+        module: 'Paddy Purchase Document',
+        summary: `Delete document #${docId} from ${docsModalPurchase.purchase_no}`,
+      });
+      setConfirmDeleteDocId(null);
+      if (res.offlineQueued) {
+        onNotify(isBn ? 'অফলাইন: মুছে ফেলার অনুরোধ সিঙ্ক কিউতে রাখা হয়েছে।' : 'Offline: Delete request queued for sync.', 'warn');
+      } else {
+        setDocsModalList((prev) => prev.filter((d) => d.id !== docId));
+        onNotify(isBn ? 'ডকুমেন্টটি মুছে ফেলা হয়েছে।' : 'Document removed.', 'ok');
+        onRefresh();
+      }
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDeletingDocId(null);
+    }
+  };
+
+  const handlePrintImageDocument = (dataUrl: string, title: string) => {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const frameDoc = iframe.contentWindow?.document;
+    if (!frameDoc || !iframe.contentWindow) {
+      iframe.remove();
+      return;
+    }
+    frameDoc.open();
+    frameDoc.close();
+    const heading = frameDoc.createElement('div');
+    heading.textContent = title;
+    heading.style.fontFamily = 'sans-serif';
+    heading.style.fontSize = '14px';
+    heading.style.fontWeight = '600';
+    heading.style.marginBottom = '10px';
+    const img = frameDoc.createElement('img');
+    img.src = dataUrl;
+    img.alt = title;
+    img.style.maxWidth = '100%';
+    img.style.maxHeight = '92vh';
+    img.style.display = 'block';
+    img.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => iframe.remove(), 1000);
+      }
+    };
+    frameDoc.body.style.margin = '16px';
+    frameDoc.body.appendChild(heading);
+    frameDoc.body.appendChild(img);
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -377,6 +564,17 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
         settlement_rate: hideFinancials ? 0 : form.settlement_rate,
         paid_amount: hideFinancials ? 0 : form.paid_amount,
         auto_send_sms: autoSendSms,
+        documents:
+          pendingDocs.length > 0
+            ? pendingDocs.map(({ doc_type, title, file_name, mime_type, file_size, data_url }) => ({
+                doc_type,
+                title,
+                file_name,
+                mime_type,
+                file_size,
+                data_url,
+              }))
+            : undefined,
         splits: showSplitBox
           ? godownSplits.map((s) => ({
               warehouse_id: s.warehouse_id,
@@ -484,6 +682,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
       }
       setShowSplitBox(false);
       setGodownSplits([]);
+      setPendingDocs([]);
       setForm((prev) => ({
         ...prev,
         vehicle_no: '',
@@ -1811,6 +2010,173 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
             </span>
           </div>
 
+          {/* Multi-Document Attachment Zone (Scale Slips, Challans, Moisture Reports, Truck Photos) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Paperclip className="w-4 h-4 text-amber-600 shrink-0" />
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                    {isBn
+                      ? 'ডকুমেন্ট ও স্কেল কপি সংযুক্ত করুন (একাধিক ফাইল)'
+                      : 'Attach Scale Slips & Documents (Multiple Files)'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {isBn
+                      ? 'ওয়েব্রিজ স্কেল কপি, চালান, আর্দ্রতা রিপোর্ট বা গাড়ির ছবি/PDF একসাথে বা একে একে যোগ করুন (সর্বোচ্চ ১০টি)।'
+                      : 'Add one or more weighbridge scale slips, challans, moisture slips, or photos/PDFs (up to 10 at once).'}
+                  </div>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200">
+                {pendingDocs.length}/10 {isBn ? 'সংযুক্ত' : 'attached'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[190px] flex-1 sm:flex-initial">
+                <select
+                  value={defaultDocType}
+                  onChange={(e) => setDefaultDocType(e.target.value as PaddyPurchaseDocumentType)}
+                  aria-label={isBn ? 'ডিফল্ট ডকুমেন্টের ধরন' : 'Default Document Type'}
+                  className="w-full px-3 py-2 min-h-[42px] text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                >
+                  {PURCHASE_DOC_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {isBn ? opt.labelBn : opt.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDocDragActive(true);
+                }}
+                onDragLeave={() => setDocDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDocDragActive(false);
+                  void handleSelectPendingFiles(e.dataTransfer.files);
+                }}
+                className={`flex-1 min-w-[240px] flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl border-2 border-dashed cursor-pointer transition-colors text-xs font-medium ${
+                  docDragActive
+                    ? 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-amber-500 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Upload className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  {docProcessing
+                    ? isBn
+                      ? 'ফাইল প্রস্তুত হচ্ছে...'
+                      : 'Processing files...'
+                    : pendingDocs.length > 0
+                    ? isBn
+                      ? '+ আরও স্কেল কপি / ডকুমেন্ট যোগ করুন'
+                      : '+ Add More Slips / Documents'
+                    : isBn
+                    ? 'স্কেল কপি / ছবি / PDF নির্বাচন বা ড্রপ করুন (একাধিক)'
+                    : 'Choose or drop Scale Slips / Images / PDFs (Multiple)'}
+                </span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,.pdf,application/pdf"
+                  disabled={docProcessing}
+                  onChange={(e) => {
+                    void handleSelectPendingFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {pendingDocs.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+                {pendingDocs.map((doc, idx) => {
+                  const isPdf = doc.mime_type === 'application/pdf';
+                  return (
+                    <div
+                      key={doc.uid}
+                      className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDocsLightboxDoc({
+                            title: doc.title,
+                            file_name: doc.file_name,
+                            mime_type: doc.mime_type,
+                            data_url: doc.data_url,
+                            doc_type: doc.doc_type,
+                          })
+                        }
+                        className="w-14 h-14 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0 flex items-center justify-center relative group"
+                        title={isBn ? 'বড় করে দেখুন' : 'Preview'}
+                      >
+                        {isPdf ? (
+                          <div className="flex flex-col items-center text-red-600 dark:text-red-400">
+                            <FileText className="w-5 h-5" />
+                            <span className="text-[9px] font-bold mt-0.5">PDF</span>
+                          </div>
+                        ) : (
+                          <img src={doc.data_url} alt={doc.title} className="w-full h-full object-cover" />
+                        )}
+                      </button>
+
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-mono text-slate-400">
+                            #{idx + 1} · {formatFileSize(doc.file_size)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDocs((prev) => prev.filter((item) => item.uid !== doc.uid))}
+                            className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            title={isBn ? 'মুছুন' : 'Remove'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <select
+                          value={doc.doc_type}
+                          onChange={(e) =>
+                            setPendingDocs((prev) =>
+                              prev.map((item) =>
+                                item.uid === doc.uid ? { ...item, doc_type: e.target.value as PaddyPurchaseDocumentType } : item
+                              )
+                            )
+                          }
+                          className="w-full px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                        >
+                          {PURCHASE_DOC_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {isBn ? opt.labelBn : opt.labelEn}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={doc.title}
+                          onChange={(e) =>
+                            setPendingDocs((prev) =>
+                              prev.map((item) => (item.uid === doc.uid ? { ...item, title: e.target.value } : item))
+                            )
+                          }
+                          placeholder={isBn ? 'ডকুমেন্টের নাম (যেমন: ১ম স্কেল)' : 'Document title'}
+                          className="w-full px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
             <div className="md:col-span-2">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -2266,37 +2632,51 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
                   </button>
                 </div>
 
-                {(isPendingRate || remainingReturnable > 0.01) && (
-                  <div className="flex flex-wrap gap-2">
-                    {p.paddy_condition !== 'DRIED' && Number(p.unconsumed_lot_qty_kg ?? remainingReturnable) > 0.01 && (
-                      <button
-                        type="button"
-                        onClick={() => openDryModal(p)}
-                        className="flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold"
-                      >
-                        <Sun className="w-3.5 h-3.5" /> {isBn ? 'কাঁচা ধান শুকান' : 'Dry Raw Paddy'}
-                      </button>
-                    )}
-                    {!hideFinancials && isPendingRate && (
-                      <button
-                        type="button"
-                        onClick={() => openPricingModal(p)}
-                        className="flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl bg-amber-600 text-white text-xs font-semibold"
-                      >
-                        <Tag className="w-3.5 h-3.5" /> {isBn ? 'দর নির্ধারণ করুন' : 'Set Rate & Bill'}
-                      </button>
-                    )}
-                    {!hideFinancials && !isPendingRate && remainingReturnable > 0.01 && (
-                      <button
-                        type="button"
-                        onClick={() => void openReturnModal(p)}
-                        className="flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-medium"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> {isBn ? 'ফেরত' : 'Return'}
-                      </button>
-                    )}
-                  </div>
-                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openDocsModal(p)}
+                    className={`flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl border text-xs font-medium whitespace-nowrap ${
+                      (p.document_count ?? p.documents?.length ?? 0) > 0
+                        ? 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Paperclip className="w-3.5 h-3.5" />
+                    <span>
+                      {isBn
+                        ? `ডকুমেন্ট (${p.document_count ?? p.documents?.length ?? 0})`
+                        : `Docs (${p.document_count ?? p.documents?.length ?? 0})`}
+                    </span>
+                  </button>
+                  {p.paddy_condition !== 'DRIED' && Number(p.unconsumed_lot_qty_kg ?? remainingReturnable) > 0.01 && (
+                    <button
+                      type="button"
+                      onClick={() => openDryModal(p)}
+                      className="flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold whitespace-nowrap"
+                    >
+                      <Sun className="w-3.5 h-3.5" /> {isBn ? 'কাঁচা ধান শুকান' : 'Dry Raw Paddy'}
+                    </button>
+                  )}
+                  {!hideFinancials && isPendingRate && (
+                    <button
+                      type="button"
+                      onClick={() => openPricingModal(p)}
+                      className="flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl bg-amber-600 text-white text-xs font-semibold whitespace-nowrap"
+                    >
+                      <Tag className="w-3.5 h-3.5" /> {isBn ? 'দর নির্ধারণ করুন' : 'Set Rate & Bill'}
+                    </button>
+                  )}
+                  {!hideFinancials && !isPendingRate && remainingReturnable > 0.01 && (
+                    <button
+                      type="button"
+                      onClick={() => void openReturnModal(p)}
+                      className="flex-1 flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> {isBn ? 'ফেরত' : 'Return'}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })
@@ -2421,12 +2801,12 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
                       <td className="px-4 py-3 text-right font-mono tabular-nums">{p.received_weight_kg.toLocaleString()}</td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums">
                         <div className="font-medium">{p.payment_weight_kg.toLocaleString()} {t('common.kg')}</div>
-                        {loss > 0 && <div className="text-[11px] text-amber-600">−{loss.toLocaleString()}</div>}
+                        {loss > 0 && <div className="text-[11px] text-orange-600 dark:text-orange-400">−{loss.toLocaleString()}</div>}
                       </td>
                       {!hideFinancials && (
                         <td className="px-4 py-3 text-right font-mono tabular-nums">
                           {isPendingRate ? (
-                            <span className="text-[11px] font-sans font-semibold text-amber-600 dark:text-amber-400">
+                            <span className="text-[11px] font-sans font-semibold text-orange-600 dark:text-orange-400">
                               {isBn ? 'দর বাকি' : 'Pending Rate'}
                             </span>
                           ) : (
@@ -2485,6 +2865,24 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
                             title="বাংলা ক্রয় চালান দেখুন"
                           >
                             <FileText className="w-3 h-3" /> বাংলা
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void openDocsModal(p)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                              (p.document_count ?? p.documents?.length ?? 0) > 0
+                                ? 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 font-semibold'
+                                : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                            }`}
+                            title={isBn ? 'স্কেল কপি ও ডকুমেন্ট দেখুন / যোগ করুন' : 'View or attach scale slips & documents'}
+                          >
+                            <Paperclip className="w-3 h-3" />
+                            <span>
+                              {isBn ? 'ডকুমেন্ট' : 'Docs'}
+                              {(p.document_count ?? p.documents?.length ?? 0) > 0
+                                ? ` (${p.document_count ?? p.documents?.length ?? 0})`
+                                : ''}
+                            </span>
                           </button>
                           {p.paddy_condition !== 'DRIED' && Number(p.unconsumed_lot_qty_kg ?? remainingReturnable) > 0.01 && (
                             <button
@@ -3603,6 +4001,289 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Document Gallery & Upload Modal for Saved Purchase */}
+      {docsModalPurchase && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Paperclip className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {isBn
+                      ? `ক্রয় ডকুমেন্ট ও স্কেল কপি — ${docsModalPurchase.purchase_no}`
+                      : `Purchase Documents & Scale Slips — ${docsModalPurchase.purchase_no}`}
+                  </span>
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {docsModalPurchase.supplier_name} · {docsModalPurchase.item_name} · {docsModalList.length}/20{' '}
+                  {isBn ? 'টি ডকুমেন্ট' : 'documents'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDocsModalPurchase(null);
+                  setConfirmDeleteDocId(null);
+                }}
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* Upload More Zone */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {isBn
+                    ? 'নতুন ডকুমেন্ট / স্কেল কপি যোগ করুন (একাধিক একসাথে)'
+                    : 'Add More Documents / Scale Slips (Multiple)'}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={docsModalDocType}
+                    onChange={(e) => setDocsModalDocType(e.target.value as PaddyPurchaseDocumentType)}
+                    className="px-3 py-2 min-h-[42px] text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    {PURCHASE_DOC_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {isBn ? opt.labelBn : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                  <label
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDocsModalDragActive(true);
+                    }}
+                    onDragLeave={() => setDocsModalDragActive(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDocsModalDragActive(false);
+                      void handleUploadDocsToExisting(e.dataTransfer.files);
+                    }}
+                    className={`flex-1 min-w-[220px] flex items-center justify-center gap-2 px-4 py-2 min-h-[42px] rounded-xl border-2 border-dashed cursor-pointer text-xs font-medium transition-colors ${
+                      docsModalDragActive
+                        ? 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-amber-500 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Upload className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      {docsModalUploading
+                        ? isBn
+                          ? 'আপলোড হচ্ছে...'
+                          : 'Uploading...'
+                        : isBn
+                        ? '+ স্কেল কপি / ছবি / PDF আপলোড করুন'
+                        : '+ Upload Scale Slips / Images / PDFs'}
+                    </span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,.pdf,application/pdf"
+                      disabled={docsModalUploading}
+                      onChange={(e) => {
+                        void handleUploadDocsToExisting(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Document Gallery */}
+              {docsModalLoading ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[1, 2].map((skeleton) => (
+                    <div
+                      key={skeleton}
+                      className="h-44 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : docsModalList.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 py-10 px-4 text-center space-y-1">
+                  <Paperclip className="w-7 h-7 mx-auto text-slate-400" />
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {isBn ? 'এই ক্রয়ের সাথে এখনো কোনো ডকুমেন্ট বা স্কেল কপি যুক্ত করা হয়নি।' : 'No documents or scale slips attached to this purchase yet.'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {isBn ? 'উপরের বাটন থেকে একসাথে একাধিক ছবি বা PDF আপলোড করতে পারবেন।' : 'Use the upload box above to attach multiple photos or PDFs.'}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {docsModalList.map((doc) => {
+                    const isPdf = doc.mime_type === 'application/pdf';
+                    const isConfirming = confirmDeleteDocId === doc.id;
+                    return (
+                      <div
+                        key={doc.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden flex flex-col"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            doc.data_url &&
+                            setDocsLightboxDoc({
+                              title: doc.title,
+                              file_name: doc.file_name,
+                              mime_type: doc.mime_type,
+                              data_url: doc.data_url,
+                              doc_type: doc.doc_type,
+                            })
+                          }
+                          className="relative h-44 w-full bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden group"
+                        >
+                          {isPdf ? (
+                            <div className="flex flex-col items-center gap-1.5 text-red-600 dark:text-red-400">
+                              <FileText className="w-10 h-10" />
+                              <span className="text-xs font-semibold">{doc.file_name}</span>
+                              <span className="text-[11px] text-slate-500">{isBn ? 'দেখতে ক্লিক করুন' : 'Click to preview PDF'}</span>
+                            </div>
+                          ) : (
+                            <img src={doc.data_url} alt={doc.title} className="w-full h-full object-contain" />
+                          )}
+                          <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-black/65 text-white text-[10px] font-medium inline-flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                            <ZoomIn className="w-3 h-3" /> {isBn ? 'বড় করুন' : 'Zoom'}
+                          </span>
+                        </button>
+
+                        <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                                {getPurchaseDocTypeLabel(doc.doc_type, isBn)}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-500">{formatFileSize(doc.file_size)}</span>
+                            </div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-white mt-1.5 truncate" title={doc.title}>
+                              {doc.title}
+                            </div>
+                            <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                              {doc.file_name}
+                              {doc.created_by_name ? ` · ${doc.created_by_name}` : ''}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            {doc.data_url && (
+                              <a
+                                href={doc.data_url}
+                                download={doc.file_name}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                              >
+                                <Download className="w-3 h-3" /> {isBn ? 'ডাউনলোড' : 'Download'}
+                              </a>
+                            )}
+                            {doc.data_url && !isPdf && (
+                              <button
+                                type="button"
+                                onClick={() => handlePrintImageDocument(doc.data_url!, `${docsModalPurchase.purchase_no} — ${doc.title}`)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                              >
+                                <Printer className="w-3 h-3" /> {isBn ? 'প্রিন্ট' : 'Print'}
+                              </button>
+                            )}
+                            {isConfirming ? (
+                              <div className="ml-auto inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingDocId === doc.id}
+                                  onClick={() => void handleDeleteExistingDoc(doc.id)}
+                                  className="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                                >
+                                  {deletingDocId === doc.id ? '...' : isBn ? 'নিশ্চিত মুছুন' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteDocId(null)}
+                                  className="px-2 py-1.5 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 text-[11px]"
+                                >
+                                  {isBn ? 'বাতিল' : 'Cancel'}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteDocId(doc.id)}
+                                className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 text-[11px] font-medium"
+                              >
+                                <Trash2 className="w-3 h-3" /> {isBn ? 'মুছুন' : 'Delete'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Document Preview Lightbox */}
+      {docsLightboxDoc && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-3 sm:p-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">{docsLightboxDoc.title}</div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {getPurchaseDocTypeLabel(docsLightboxDoc.doc_type, isBn)} · {docsLightboxDoc.file_name}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={docsLightboxDoc.data_url}
+                  download={docsLightboxDoc.file_name}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  <Download className="w-3.5 h-3.5" /> {isBn ? 'ডাউনলোড' : 'Download'}
+                </a>
+                {docsLightboxDoc.mime_type !== 'application/pdf' && (
+                  <button
+                    type="button"
+                    onClick={() => handlePrintImageDocument(docsLightboxDoc.data_url, docsLightboxDoc.title)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> {isBn ? 'প্রিন্ট' : 'Print'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDocsLightboxDoc(null)}
+                  className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-auto flex-1 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+              {docsLightboxDoc.mime_type === 'application/pdf' ? (
+                <iframe
+                  src={docsLightboxDoc.data_url}
+                  title={docsLightboxDoc.title}
+                  className="w-full h-[72vh] rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
+                />
+              ) : (
+                <img
+                  src={docsLightboxDoc.data_url}
+                  alt={docsLightboxDoc.title}
+                  className="max-w-full max-h-[76vh] object-contain rounded-lg"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

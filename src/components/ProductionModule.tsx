@@ -3326,7 +3326,7 @@ export const ProductionModule: React.FC<ProductionModuleProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleCompletePendingBatch}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-4xl w-full p-5 md:p-6 space-y-4 max-h-[92vh] overflow-y-auto"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-5xl w-full p-5 md:p-6 space-y-4 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
@@ -3383,7 +3383,7 @@ export const ProductionModule: React.FC<ProductionModuleProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {secondaryDrafts.map((row) => {
                   const pack = row.pack_size_kg || 25;
                   const rowTotal =
@@ -3393,137 +3393,162 @@ export const ProductionModule: React.FC<ProductionModuleProps> = ({
                   return (
                     <div
                       key={row.uid}
-                      className="grid grid-cols-12 gap-2 items-end bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs"
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2.5 text-xs shadow-xs"
                     >
-                      <div className="col-span-12 sm:col-span-4">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'আইটেম (বা কাস্টম নাম)' : 'Item'}</label>
-                        {row.item_id === 0 ? (
-                          <div className="flex gap-1">
-                            <input
-                              type="text"
-                              value={row.custom_name}
-                              onChange={(e) => updateSecondaryDraft(row.uid, { custom_name: e.target.value })}
-                              placeholder={isBn ? 'কাস্টম আইটেমের নাম' : 'Custom item name'}
-                              className="w-full px-2 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => updateSecondaryDraft(row.uid, { item_id: nonPaddyItems[0]?.id || 0 })}
-                              className="px-1.5 text-[10px] rounded border border-slate-300 dark:border-slate-700 shrink-0"
-                              title={isBn ? 'তালিকা থেকে নিন' : 'Pick from list'}
+                      <div className="grid grid-cols-12 gap-2.5 items-end">
+                        <div className="col-span-12 sm:col-span-5">
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            {isBn ? 'আইটেম (বা কাস্টম নাম)' : 'Item (or Custom Name)'}
+                          </label>
+                          {row.item_id === 0 ? (
+                            <div className="flex gap-1">
+                              <input
+                                type="text"
+                                value={row.custom_name}
+                                onChange={(e) => updateSecondaryDraft(row.uid, { custom_name: e.target.value })}
+                                placeholder={isBn ? 'কাস্টম আইটেমের নাম' : 'Custom item name'}
+                                className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateSecondaryDraft(row.uid, { item_id: nonPaddyItems[0]?.id || 0 })}
+                                className="px-2 text-[11px] rounded-lg border border-slate-300 dark:border-slate-700 shrink-0"
+                                title={isBn ? 'তালিকা থেকে নিন' : 'Pick from list'}
+                              >
+                                {isBn ? 'তালিকা' : 'List'}
+                              </button>
+                            </div>
+                          ) : (
+                            <select
+                              value={row.item_id}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (val === -1) {
+                                  updateSecondaryDraft(row.uid, { item_id: 0, custom_name: '' });
+                                  return;
+                                }
+                                const it = nonPaddyItems.find((x) => x.id === val);
+                                const nextPack = Number(it?.bag_weight_kg || row.pack_size_kg || 25);
+                                const nextRateKg = it?.default_rate || row.rate_per_kg;
+                                updateSecondaryDraft(row.uid, {
+                                  item_id: val,
+                                  category: it?.category || row.category,
+                                  pack_size_kg: nextPack,
+                                  qty_kg: row.bag_count * nextPack,
+                                  rate_per_kg: nextRateKg,
+                                  rate_per_bag: Number((nextRateKg * nextPack).toFixed(2)),
+                                  pricing_unit: 'BAG',
+                                });
+                              }}
+                              className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                             >
-                              {isBn ? 'তালিকা' : 'List'}
-                            </button>
-                          </div>
-                        ) : (
-                          <select
-                            value={row.item_id}
+                              {nonPaddyItems.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  {it.name}
+                                </option>
+                              ))}
+                              <option value={-1}>{isBn ? '+ নতুন নাম লিখুন...' : '+ Type custom item...'}</option>
+                            </select>
+                          )}
+                        </div>
+
+                        <div className="col-span-4 sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            {isBn ? 'প্যাক (কেজি)' : 'Pack (kg)'}
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="any"
+                            value={row.pack_size_kg}
                             onChange={(e) => {
-                              const val = Number(e.target.value);
-                              if (val === -1) {
-                                updateSecondaryDraft(row.uid, { item_id: 0, custom_name: '' });
-                                return;
+                              const nextPack = Math.max(1, Number(e.target.value));
+                              if (row.pricing_unit === 'BAG') {
+                                updateSecondaryDraft(row.uid, {
+                                  pack_size_kg: nextPack,
+                                  qty_kg: row.bag_count * nextPack,
+                                  rate_per_kg: Number((row.rate_per_bag / nextPack).toFixed(6)),
+                                });
+                              } else {
+                                updateSecondaryDraft(row.uid, {
+                                  pack_size_kg: nextPack,
+                                  qty_kg: row.bag_count * nextPack,
+                                  rate_per_bag: Number((row.rate_per_kg * nextPack).toFixed(2)),
+                                });
                               }
-                              const it = nonPaddyItems.find((x) => x.id === val);
-                              const nextPack = Number(it?.bag_weight_kg || row.pack_size_kg || 25);
-                              const nextRateKg = it?.default_rate || row.rate_per_kg;
+                            }}
+                            className="w-full px-2.5 py-2 font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
+
+                        <div className="col-span-4 sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            {isBn ? 'বস্তা সংখ্যা' : 'Bags'}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={row.bag_count}
+                            onChange={(e) => {
+                              const b = Math.max(0, Math.round(Number(e.target.value)));
+                              updateSecondaryDraft(row.uid, { bag_count: b, qty_kg: b * (row.pack_size_kg || 25) });
+                            }}
+                            className="w-full px-2.5 py-2 font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
+
+                        <div className="col-span-3 sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            {isBn ? 'মোট ওজন (কেজি)' : 'Total Weight (kg)'}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={row.qty_kg}
+                            onChange={(e) => updateSecondaryDraft(row.uid, { qty_kg: Math.max(0, Number(e.target.value)) })}
+                            className="w-full px-2.5 py-2 font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
+
+                        <div className="col-span-1 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setSecondaryDrafts((prev) => prev.filter((x) => x.uid !== row.uid))}
+                            className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            title={isBn ? 'মুছুন' : 'Remove'}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 items-end">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            {isBn ? 'দাম / কেজি (৳/kg)' : 'Rate / kg (৳)'}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={row.rate_per_kg}
+                            onChange={(e) => {
+                              const rk = Math.max(0, Number(e.target.value));
                               updateSecondaryDraft(row.uid, {
-                                item_id: val,
-                                category: it?.category || row.category,
-                                pack_size_kg: nextPack,
-                                qty_kg: row.bag_count * nextPack,
-                                rate_per_kg: nextRateKg,
-                                rate_per_bag: Number((nextRateKg * nextPack).toFixed(2)),
-                                pricing_unit: 'BAG',
+                                pricing_unit: 'KG',
+                                rate_per_kg: rk,
+                                rate_per_bag: Number((rk * pack).toFixed(2)),
                               });
                             }}
-                            className="w-full px-2 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                          >
-                            {nonPaddyItems.map((it) => (
-                              <option key={it.id} value={it.id}>
-                                {it.name}
-                              </option>
-                            ))}
-                            <option value={-1}>{isBn ? '+ নতুন নাম লিখুন...' : '+ Type custom item...'}</option>
-                          </select>
-                        )}
-                      </div>
+                            className="w-full px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
 
-                      <div className="col-span-4 sm:col-span-1">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'প্যাক(kg)' : 'Pack'}</label>
-                        <input
-                          type="number"
-                          min="1"
-                          step="any"
-                          value={row.pack_size_kg}
-                          onChange={(e) => {
-                            const nextPack = Math.max(1, Number(e.target.value));
-                            if (row.pricing_unit === 'BAG') {
-                              updateSecondaryDraft(row.uid, {
-                                pack_size_kg: nextPack,
-                                qty_kg: row.bag_count * nextPack,
-                                rate_per_kg: Number((row.rate_per_bag / nextPack).toFixed(6)),
-                              });
-                            } else {
-                              updateSecondaryDraft(row.uid, {
-                                pack_size_kg: nextPack,
-                                qty_kg: row.bag_count * nextPack,
-                                rate_per_bag: Number((row.rate_per_kg * nextPack).toFixed(2)),
-                              });
-                            }
-                          }}
-                          className="w-full px-2 py-1.5 font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        />
-                      </div>
-
-                      <div className="col-span-4 sm:col-span-1">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'বস্তা' : 'Bags'}</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={row.bag_count}
-                          onChange={(e) => {
-                            const b = Math.max(0, Math.round(Number(e.target.value)));
-                            updateSecondaryDraft(row.uid, { bag_count: b, qty_kg: b * (row.pack_size_kg || 25) });
-                          }}
-                          className="w-full px-2 py-1.5 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        />
-                      </div>
-
-                      <div className="col-span-4 sm:col-span-2">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'মোট ওজন (kg)' : 'Total kg'}</label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={row.qty_kg}
-                          onChange={(e) => updateSecondaryDraft(row.uid, { qty_kg: Math.max(0, Number(e.target.value)) })}
-                          className="w-full px-2 py-1.5 font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        />
-                      </div>
-
-                      <div className="col-span-5 sm:col-span-1">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'দাম/kg' : '৳/kg'}</label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={row.rate_per_kg}
-                          onChange={(e) => {
-                            const rk = Math.max(0, Number(e.target.value));
-                            updateSecondaryDraft(row.uid, {
-                              pricing_unit: 'KG',
-                              rate_per_kg: rk,
-                              rate_per_bag: Number((rk * pack).toFixed(2)),
-                            });
-                          }}
-                          className="w-full px-2 py-1.5 font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        />
-                      </div>
-
-                      <div className="col-span-5 sm:col-span-2">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'দাম/বস্তা · মোট' : '৳/bag · Total'}</label>
-                        <div className="flex items-center gap-1.5">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            {isBn ? `দাম / বস্তা (৳/${pack}kg)` : `Rate / Bag (৳/${pack}kg)`}
+                          </label>
                           <input
                             type="number"
                             min="0"
@@ -3537,27 +3562,30 @@ export const ProductionModule: React.FC<ProductionModuleProps> = ({
                                 rate_per_kg: pack > 0 ? Number((br / pack).toFixed(6)) : 0,
                               });
                             }}
-                            className="w-20 px-2 py-1.5 font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            className="w-full px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                           />
-                          <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-                            ৳{rowTotal.toLocaleString('en-IN')}
+                        </div>
+
+                        <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 px-3 py-2 flex items-center justify-between gap-2 min-h-[38px]">
+                          <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                            {isBn ? 'মোট মূল্য:' : 'Line Total:'}
+                          </span>
+                          <span className="font-mono tabular-nums font-bold text-sm sm:text-base text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                            ৳{rowTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
                         </div>
-                      </div>
-
-                      <div className="col-span-2 sm:col-span-1 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSecondaryDrafts((prev) => prev.filter((x) => x.uid !== row.uid))}
-                          className="p-1.5 text-slate-400 hover:text-red-600"
-                          title={isBn ? 'মুছুন' : 'Remove'}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+              <div className="flex items-center justify-end gap-3 pt-1 text-xs">
+                <span className="text-slate-600 dark:text-slate-400 font-medium">
+                  {isBn ? 'সকল উপজাত ও অন্যান্য আইটেমের মোট মূল্য:' : 'Total Secondary & By-Product Value:'}
+                </span>
+                <span className="font-mono tabular-nums font-bold text-sm text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                  ৳{step3Preview.secValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
               </div>
             </div>
 
@@ -3682,38 +3710,38 @@ export const ProductionModule: React.FC<ProductionModuleProps> = ({
               </div>
 
               {/* AUTO RICE COST SUMMARY CARD */}
-              <div className="rounded-xl bg-slate-900 text-white p-4 grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
+              <div className="rounded-xl bg-slate-900 text-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 text-xs">
                 <div>
                   <div className="text-[10px] text-slate-400">{isBn ? 'মোট ব্যাচ খরচ (ধান+খরচ)' : 'Gross Batch Cost'}</div>
-                  <div className="font-mono font-semibold text-sm">৳{step3Preview.estGross.toLocaleString('en-IN')}</div>
+                  <div className="font-mono tabular-nums font-semibold text-sm break-words">৳{step3Preview.estGross.toLocaleString('en-IN')}</div>
                 </div>
                 <div>
                   <div className="text-[10px] text-emerald-300">{isBn ? 'বাদ: মরা মাছি/খুদি/উপজাত' : 'Less: Secondary Value'}</div>
-                  <div className="font-mono font-semibold text-sm text-emerald-400">
+                  <div className="font-mono tabular-nums font-semibold text-sm text-emerald-400 break-words">
                     -৳{step3Preview.secValue.toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] text-slate-300">{isBn ? 'নিট চালের খরচ' : 'Net Head Rice Cost'}</div>
-                  <div className="font-mono font-bold text-sm">৳{step3Preview.estNetHeadCost.toLocaleString('en-IN')}</div>
+                  <div className="font-mono tabular-nums font-bold text-sm break-words">৳{step3Preview.estNetHeadCost.toLocaleString('en-IN')}</div>
                 </div>
                 <div className="bg-amber-600/20 border border-amber-500/40 rounded-lg px-2.5 py-1.5">
                   <div className="text-[10px] text-amber-300">{isBn ? '২৫ কেজি বস্তার অটো দাম' : 'Auto 25kg Bag Rate'}</div>
-                  <div className="font-mono font-bold text-base text-amber-300">
+                  <div className="font-mono tabular-nums font-bold text-base text-amber-300 break-words">
                     ৳{step3Preview.estCost25kg.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </div>
-                  <div className="text-[10px] text-slate-300 font-mono">৳{step3Preview.estCostPerKg.toFixed(2)}/kg</div>
+                  <div className="text-[10px] text-slate-300 font-mono tabular-nums">৳{step3Preview.estCostPerKg.toFixed(2)}/kg</div>
                 </div>
                 <div className="bg-emerald-600/20 border border-emerald-500/40 rounded-lg px-2.5 py-1.5">
                   <div className="text-[10px] text-emerald-300">{isBn ? '৫০ কেজি বস্তার অটো দাম' : 'Auto 50kg Bag Rate'}</div>
-                  <div className="font-mono font-bold text-base text-emerald-300">
+                  <div className="font-mono tabular-nums font-bold text-base text-emerald-300 break-words">
                     ৳{step3Preview.estCost50kg.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </div>
-                  <div className="text-[10px] text-slate-300 font-mono">৳{step3Preview.estCostPerKg.toFixed(2)}/kg</div>
+                  <div className="text-[10px] text-slate-300 font-mono tabular-nums">৳{step3Preview.estCostPerKg.toFixed(2)}/kg</div>
                 </div>
                 <div className="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
                   <div className="text-[10px] text-sky-300">{isBn ? 'ইস্যু (চাল÷ধানের একক)' : 'Issue / 75.5'}</div>
-                  <div className="font-mono font-bold text-base text-sky-300">
+                  <div className="font-mono tabular-nums font-bold text-base text-sky-300">
                     {step3Preview.estIssuePerUnit.toFixed(2)} kg
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">÷ ৭৫.৫</div>

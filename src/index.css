@@ -1,100 +1,25 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@font-face {
-  font-family: 'SutonnyMJ';
-  src: local('SutonnyOMJ'), local('SutonnyOMJ Regular'), local('SutonnyMJ Unicode'), local('SutonnyMJ'), local('SutonnyMJ Regular'), local('Nikosh'), local('SolaimanLipi'), local('Kalpurush');
-  font-weight: 400;
-  font-style: normal;
-  unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'SutonnyMJ';
-  src: local('SutonnyOMJ Bold'), local('SutonnyOMJ'), local('SutonnyMJ Unicode Bold'), local('SutonnyMJ Unicode'), local('SutonnyMJ Bold'), local('SutonnyMJ'), local('Nikosh'), local('SolaimanLipi'), local('Kalpurush');
-  font-weight: 700;
-  font-style: normal;
-  unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'SutonnyBanglaUnicode';
-  src: local('SutonnyOMJ'), local('SutonnyOMJ Regular'), local('SutonnyMJ Unicode'), local('SutonnyMJ'), local('Nikosh'), local('SolaimanLipi'), local('Kalpurush');
-  font-weight: 400;
-  font-style: normal;
-  unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'SutonnyBanglaUnicode';
-  src: local('SutonnyOMJ Bold'), local('SutonnyOMJ'), local('SutonnyMJ Unicode Bold'), local('SutonnyMJ Unicode'), local('SutonnyMJ Bold'), local('Nikosh'), local('SolaimanLipi'), local('Kalpurush');
-  font-weight: 700;
-  font-style: normal;
-  unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
-  font-display: swap;
-}
-
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', 'DM Sans', 'SutonnyMJ', 'SutonnyBanglaUnicode', 'Tiro Bangla', 'Noto Sans Bengali', system-ui, sans-serif;
-    --font-sans: 'DM Sans', 'Plus Jakarta Sans', 'SutonnyMJ', 'SutonnyBanglaUnicode', 'Tiro Bangla', 'Noto Sans Bengali', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', 'SutonnyMJ', 'SutonnyBanglaUnicode', 'Tiro Bangla', 'Noto Sans Bengali', ui-monospace, monospace;
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', 'Noto Sans Bengali', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Noto Sans Bengali', ui-monospace, monospace;
   }
 
   html {
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   html[lang="bn"] {
-    --font-display: 'SutonnyMJ', 'SutonnyBanglaUnicode', 'SutonnyOMJ', 'Tiro Bangla', 'Noto Sans Bengali', system-ui, sans-serif;
-    --font-sans: 'SutonnyMJ', 'SutonnyBanglaUnicode', 'SutonnyOMJ', 'Tiro Bangla', 'Noto Sans Bengali', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', 'SutonnyMJ', 'SutonnyBanglaUnicode', 'SutonnyOMJ', 'Tiro Bangla', 'Noto Sans Bengali', ui-monospace, monospace;
-  }
-
-  @media screen {
-    html[lang="bn"] {
-      font-size: 17.5px;
-      line-height: 1.58;
-    }
-
-    @media (max-width: 639px) {
-      html[lang="bn"] {
-        font-size: 16.5px;
-      }
-    }
-
-    html[lang="bn"] .text-\[10px\] {
-      font-size: 0.78rem;
-      line-height: 1.38;
-    }
-
-    html[lang="bn"] .text-\[11px\] {
-      font-size: 0.84rem;
-      line-height: 1.42;
-    }
-
-    html[lang="bn"] .text-xs {
-      font-size: 0.9rem;
-      line-height: 1.48;
-    }
-
-    html[lang="bn"] .text-sm {
-      font-size: 0.98rem;
-      line-height: 1.52;
-    }
-
-    html[lang="bn"] input,
-    html[lang="bn"] select,
-    html[lang="bn"] textarea,
-    html[lang="bn"] button,
-    html[lang="bn"] th,
-    html[lang="bn"] td {
-      line-height: 1.5;
-    }
+    --font-display: 'Noto Sans Bengali', 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+    --font-sans: 'Noto Sans Bengali', 'DM Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Noto Sans Bengali', ui-monospace, monospace;
   }
 
   body {
@@ -117,6 +42,267 @@
 
   .font-mono, .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Unlayered @media screen overrides so Tailwind v4 utility classes and --text-* tokens render at crisp, comfortable reading sizes */
+@media screen {
+  :root {
+    --text-xs: 0.90625rem;
+    --text-xs--line-height: 1.5;
+    --text-sm: 1rem;
+    --text-sm--line-height: 1.55;
+    --text-base: 1.125rem;
+    --text-base--line-height: 1.55;
+    --text-lg: 1.25rem;
+    --text-lg--line-height: 1.4;
+    --text-xl: 1.45rem;
+    --text-xl--line-height: 1.32;
+    --text-2xl: 1.7rem;
+    --text-2xl--line-height: 1.25;
+  }
+
+  html {
+    font-size: 16px;
+    line-height: 1.55;
+  }
+
+  html[lang="bn"] {
+    font-size: 16.5px;
+    line-height: 1.62;
+    --text-xs: 0.92rem;
+    --text-xs--line-height: 1.56;
+    --text-sm: 1.02rem;
+    --text-sm--line-height: 1.6;
+    --text-base: 1.125rem;
+    --text-base--line-height: 1.6;
+  }
+
+  @media (max-width: 639px) {
+    html {
+      font-size: 15.5px;
+    }
+
+    html[lang="bn"] {
+      font-size: 16px;
+    }
+  }
+
+  .text-\[10px\] {
+    font-size: 0.78rem;
+    line-height: 1.42;
+  }
+
+  .text-\[11px\] {
+    font-size: 0.84375rem;
+    line-height: 1.48;
+  }
+
+  /* Keep 5-column mobile bottom bar compact & crisp */
+  nav[aria-label="Mobile Navigation"] button {
+    font-size: 0.75rem;
+    line-height: 1.25;
+  }
+
+  /* Prevent negative letter-spacing from colliding Bangla conjuncts and matras */
+  html[lang="bn"] .tracking-tight,
+  html[lang="bn"] .tracking-tighter {
+    letter-spacing: 0;
+  }
+
+  input,
+  select,
+  textarea,
+  button,
+  th,
+  td {
+    line-height: 1.5;
+  }
+
+  th {
+    font-weight: 600;
+  }
+
+  /* Strengthen muted caption contrast on light and dark backgrounds */
+  html:not(.dark) .text-slate-400 {
+    color: #64748b;
+  }
+
+  html:not(.dark) .text-slate-500 {
+    color: #475569;
+  }
+
+  html.dark .text-slate-500 {
+    color: #94a3b8;
+  }
+
+  /* Theme Color Palettes (Default: Agro Teal) */
+  html:root,
+  html[data-theme="teal"] {
+    --color-amber-50: #f0fdfa;
+    --color-amber-100: #ccfbf1;
+    --color-amber-200: #99f6e4;
+    --color-amber-300: #5eead4;
+    --color-amber-400: #2dd4bf;
+    --color-amber-500: #14b8a6;
+    --color-amber-600: #0f766e;
+    --color-amber-700: #115e59;
+    --color-amber-800: #134e4a;
+    --color-amber-900: #11423f;
+    --color-amber-950: #042f2e;
+    --theme-canvas-light: #f2f6f5;
+    --theme-canvas-dark: #071012;
+    --theme-hero-bg: #082423;
+    --theme-hero-border: #11423f;
+  }
+
+  html[data-theme="sapphire"] {
+    --color-amber-50: #eff6ff;
+    --color-amber-100: #dbeafe;
+    --color-amber-200: #bfdbfe;
+    --color-amber-300: #93c5fd;
+    --color-amber-400: #60a5fa;
+    --color-amber-500: #3b82f6;
+    --color-amber-600: #2563eb;
+    --color-amber-700: #1d4ed8;
+    --color-amber-800: #1e40af;
+    --color-amber-900: #1e3a8a;
+    --color-amber-950: #172554;
+    --theme-canvas-light: #f1f5f9;
+    --theme-canvas-dark: #070c18;
+    --theme-hero-bg: #0b1630;
+    --theme-hero-border: #1e3a8a;
+  }
+
+  html[data-theme="emerald"] {
+    --color-amber-50: #ecfdf5;
+    --color-amber-100: #d1fae5;
+    --color-amber-200: #a7f3d0;
+    --color-amber-300: #6ee7b7;
+    --color-amber-400: #34d399;
+    --color-amber-500: #10b981;
+    --color-amber-600: #047857;
+    --color-amber-700: #065f46;
+    --color-amber-800: #064e3b;
+    --color-amber-900: #064032;
+    --color-amber-950: #022c22;
+    --theme-canvas-light: #f2f7f4;
+    --theme-canvas-dark: #06110c;
+    --theme-hero-bg: #06281e;
+    --theme-hero-border: #064e3b;
+  }
+
+  html[data-theme="indigo"] {
+    --color-amber-50: #eef2ff;
+    --color-amber-100: #e0e7ff;
+    --color-amber-200: #c7d2fe;
+    --color-amber-300: #a5b4fc;
+    --color-amber-400: #818cf8;
+    --color-amber-500: #6366f1;
+    --color-amber-600: #4f46e5;
+    --color-amber-700: #4338ca;
+    --color-amber-800: #3730a3;
+    --color-amber-900: #312e81;
+    --color-amber-950: #1e1b4b;
+    --theme-canvas-light: #f3f4fa;
+    --theme-canvas-dark: #090a17;
+    --theme-hero-bg: #141538;
+    --theme-hero-border: #312e81;
+  }
+
+  html[data-theme="gold"] {
+    --color-amber-50: #fffbeb;
+    --color-amber-100: #fef3c7;
+    --color-amber-200: #fde68a;
+    --color-amber-300: #fcd34d;
+    --color-amber-400: #fbbf24;
+    --color-amber-500: #f59e0b;
+    --color-amber-600: #b45309;
+    --color-amber-700: #92400e;
+    --color-amber-800: #78350f;
+    --color-amber-900: #5c280c;
+    --color-amber-950: #451a03;
+    --theme-canvas-light: #f5f5f4;
+    --theme-canvas-dark: #0c0b09;
+    --theme-hero-bg: #1c1917;
+    --theme-hero-border: #44403c;
+  }
+
+  /* Refined neutral workspace canvas */
+  html:not(.dark) body {
+    background-color: var(--theme-canvas-light, #f2f6f5);
+  }
+
+  html.dark body {
+    background-color: var(--theme-canvas-dark, #071012);
+  }
+
+  /* Subtle single-elevation depth on top-level cards & containers */
+  html:not(.dark) main .bg-white.border.rounded-xl,
+  html:not(.dark) main .bg-white.border.rounded-2xl {
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -4px rgba(15, 23, 42, 0.05);
+  }
+
+  html.dark main .dark\:bg-slate-900.border.rounded-xl,
+  html.dark main .dark\:bg-slate-900.border.rounded-2xl {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+
+  /* Tactile, professional form controls & accessible theme-aware focus rings */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: var(--color-amber-600);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-amber-600) 18%, transparent);
+  }
+
+  button,
+  a {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--color-amber-600);
+    outline-offset: 2px;
+  }
+
+  /* Crisp table header & row polish */
+  table thead tr {
+    border-bottom-width: 1px;
+  }
+
+  table tbody tr {
+    transition: background-color 120ms ease;
+  }
+
+  /* Sleek thin scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
@@ -158,7 +344,7 @@
   html[lang="bn"] h4,
   #qr-label-print-portal[lang="bn"],
   #qr-label-print-portal[lang="bn"] * {
-    font-family: 'SutonnyMJ', 'SutonnyBanglaUnicode', 'SutonnyOMJ', 'Tiro Bangla', 'Noto Sans Bengali', serif !important;
+    font-family: 'Noto Sans Bengali', 'Noto Serif Bengali', 'Tiro Bangla', serif !important;
   }
 
   /* Hide navigation shell, sticky toolbars, mobile nav, toasts, and explicit no-print elements */

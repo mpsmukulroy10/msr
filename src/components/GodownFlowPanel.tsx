@@ -924,7 +924,7 @@ export const GodownFlowPanel: React.FC<GodownFlowPanelProps> = ({
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums">{ev.bags.toLocaleString('en-IN')}</td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold">
                       {ev.weightPending && ev.qtyKg <= 0 ? (
-                        <span className="text-amber-700 dark:text-amber-400">{isBn ? 'ওজন ছাড়া' : 'Pending'}</span>
+                        <span className="text-orange-700 dark:text-orange-400">{isBn ? 'ওজন ছাড়া' : 'Pending'}</span>
                       ) : (
                         ev.qtyKg.toLocaleString('en-IN')
                       )}

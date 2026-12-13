@@ -1,30 +1,46 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, Plus, QrCode, Trash2 } from 'lucide-react';
+import { Eye, FileText, Plus, QrCode, RotateCcw, Search, Trash2, Truck, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiMutate } from '../services/api';
 import type {
+  Account,
   CostingMethod,
+  DeliveryChallan,
   DirectPaddySale,
   InventoryLot,
   ItemMaster,
+  PaddySaleReturn,
   Party,
   ProductCategory,
   ProductionBatch,
   SalesInvoice,
+  SalesReturn,
   Warehouse,
 } from '../types/erp';
 import { isPaddyItem, isSaleableRiceOrByproductItem } from '../utils/itemFilters';
-import { exportDirectPaddySalePdf, exportSalesInvoicePdf, generateQrDataUrl } from '../utils/reports';
+import {
+  exportDeliveryChallanPdf,
+  exportDirectPaddySalePdf,
+  exportPaddySaleReturnSlipPdf,
+  exportSalesInvoicePdf,
+  exportSalesReturnSlipPdf,
+  generateQrDataUrl,
+  paddySaleToDeliveryChallan,
+  salesInvoiceToDeliveryChallan,
+} from '../utils/reports';
 
 interface SalesModuleProps {
   invoices: SalesInvoice[];
   paddySales: DirectPaddySale[];
+  deliveryChallans?: DeliveryChallan[];
   customers: Party[];
   warehouses: Warehouse[];
   items: ItemMaster[];
   categories?: ProductCategory[];
   lots?: InventoryLot[];
   batches?: ProductionBatch[];
+  accounts?: Account[];
+  hideFinancials?: boolean;
   onRefresh: () => void;
   onNotify: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
 }
@@ -44,24 +60,113 @@ interface SaleDraftLine {
 export const SalesModule: React.FC<SalesModuleProps> = ({
   invoices,
   paddySales,
+  deliveryChallans = [],
   customers,
   warehouses,
   items,
   categories = [],
   lots = [],
   batches = [],
+  accounts = [],
+  hideFinancials = false,
   onRefresh,
   onNotify,
 }) => {
   const { t, lang } = useI18n();
   const isBn = lang === 'bn';
 
-  const [subTab, setSubTab] = useState<'rice' | 'paddy'>('rice');
+  const [subTab, setSubTab] = useState<'rice' | 'paddy' | 'challans'>(hideFinancials ? 'challans' : 'rice');
+  const [challanSearch, setChallanSearch] = useState('');
   const [showInvForm, setShowInvForm] = useState(false);
   const [showPaddySaleForm, setShowPaddySaleForm] = useState(false);
   const [invSubmitting, setInvSubmitting] = useState(false);
   const [psSubmitting, setPsSubmitting] = useState(false);
   const [qrPreview, setQrPreview] = useState<{ code: string; dataUrl: string } | null>(null);
+
+  // Sales Invoice Return State
+  const [returningInvoice, setReturningInvoice] = useState<SalesInvoice | null>(null);
+  const [invReturnSubmitting, setInvReturnSubmitting] = useState(false);
+  const [invReturnForm, setInvReturnForm] = useState<{
+    return_type: 'PHYSICAL_RETURN' | 'FINANCIAL_ADJUSTMENT';
+    items: Array<{
+      invoice_item_id: number;
+      item_name: string;
+      warehouse_name: string;
+      pack_size_kg: number;
+      max_qty_kg: number;
+      max_bags: number;
+      line_total: number;
+      sold_qty_kg: number;
+      return_bags: number;
+      return_qty_kg: number;
+    }>;
+    return_amount: number;
+    refund_mode: 'ADJUST_RECEIVABLE' | 'CASH_REFUND';
+    account_id: number;
+    reason: string;
+  }>({
+    return_type: 'PHYSICAL_RETURN',
+    items: [],
+    return_amount: 0,
+    refund_mode: 'ADJUST_RECEIVABLE',
+    account_id: 0,
+    reason: '',
+  });
+  const [lastSalesReturnPrint, setLastSalesReturnPrint] = useState<{ ret: SalesReturn; invoice: SalesInvoice } | null>(null);
+
+  // Direct Paddy Sale Return State
+  const [returningPaddySale, setReturningPaddySale] = useState<DirectPaddySale | null>(null);
+  const [psReturnSubmitting, setPsReturnSubmitting] = useState(false);
+  const [psReturnForm, setPsReturnForm] = useState<{
+    return_type: 'PHYSICAL_RETURN' | 'FINANCIAL_ADJUSTMENT';
+    return_qty_kg: number;
+    return_jute_bags: number;
+    return_plastic_bags: number;
+    return_amount: number;
+    refund_mode: 'ADJUST_RECEIVABLE' | 'CASH_REFUND';
+    account_id: number;
+    reason: string;
+  }>({
+    return_type: 'PHYSICAL_RETURN',
+    return_qty_kg: 0,
+    return_jute_bags: 0,
+    return_plastic_bags: 0,
+    return_amount: 0,
+    refund_mode: 'ADJUST_RECEIVABLE',
+    account_id: 0,
+    reason: '',
+  });
+  const [lastPaddyReturnPrint, setLastPaddyReturnPrint] = useState<{ ret: PaddySaleReturn; sale: DirectPaddySale } | null>(null);
+
+  const refundAccounts = useMemo(
+    () => accounts.filter((a) => a.account_code === '1001' || a.account_code === '1002' || a.account_type === 'ASSET'),
+    [accounts]
+  );
+
+  const computedChallans = useMemo<DeliveryChallan[]>(() => {
+    if (deliveryChallans.length > 0) return deliveryChallans;
+    return [...invoices.map(salesInvoiceToDeliveryChallan), ...paddySales.map(paddySaleToDeliveryChallan)].sort((a, b) =>
+      String(b.created_at || '').localeCompare(String(a.created_at || ''))
+    );
+  }, [deliveryChallans, invoices, paddySales]);
+
+  const filteredChallans = useMemo(() => {
+    const q = challanSearch.trim().toLowerCase();
+    if (!q) return computedChallans;
+    return computedChallans.filter((c) => {
+      if (
+        c.challan_no.toLowerCase().includes(q) ||
+        c.customer_name.toLowerCase().includes(q) ||
+        (c.vehicle_no || '').toLowerCase().includes(q) ||
+        (c.ref_challan_no || '').toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return c.items.some(
+        (it) => it.warehouse_name.toLowerCase().includes(q) || it.item_name.toLowerCase().includes(q)
+      );
+    });
+  }, [computedChallans, challanSearch]);
 
   const riceAndByproductItems = useMemo(
     () => items.filter((i) => isSaleableRiceOrByproductItem(i, categories)),
@@ -470,6 +575,323 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
     setQrPreview({ code, dataUrl });
   };
 
+  const openSalesReturnModal = (inv: SalesInvoice) => {
+    const maxAmt = Math.max(0, Number((inv.total_amount - Number(inv.returned_amount || 0)).toFixed(2)));
+    const scale = Number(inv.subtotal_amount || 0) > 0 ? Number(inv.total_amount) / Number(inv.subtotal_amount) : 1;
+    const draftLines = (inv.items || []).map((line) => {
+      const remQty = Math.max(0, Number((Number(line.qty_kg || 0) - Number(line.returned_qty_kg || 0)).toFixed(3)));
+      const remBags = Math.max(0, Math.round(Number(line.bag_count || 0) - Number(line.returned_bags || 0)));
+      const pack = Number(line.pack_size_kg || 50) || 50;
+      return {
+        invoice_item_id: Number(line.id || 0),
+        item_name: line.item_name || `Item #${line.item_id}`,
+        warehouse_name: line.warehouse_name || `#${line.warehouse_id}`,
+        pack_size_kg: pack,
+        max_qty_kg: remQty,
+        max_bags: remBags,
+        line_total: Number(line.line_total || 0),
+        sold_qty_kg: Number(line.qty_kg || 0),
+        return_bags: remBags,
+        return_qty_kg: remQty,
+      };
+    });
+    const hasPhysicalLeft = draftLines.some((l) => l.max_qty_kg > 0.01);
+    const defaultAmt = hasPhysicalLeft
+      ? Math.min(
+          maxAmt,
+          Number(
+            draftLines
+              .reduce((s, l) => s + (l.sold_qty_kg > 0 ? (l.return_qty_kg / l.sold_qty_kg) * l.line_total * scale : 0), 0)
+              .toFixed(2)
+          )
+        )
+      : maxAmt;
+
+    setReturningInvoice(inv);
+    setInvReturnForm({
+      return_type: hasPhysicalLeft ? 'PHYSICAL_RETURN' : 'FINANCIAL_ADJUSTMENT',
+      items: draftLines,
+      return_amount: defaultAmt,
+      refund_mode: 'ADJUST_RECEIVABLE',
+      account_id: refundAccounts[0]?.id || 0,
+      reason: '',
+    });
+  };
+
+  const recalcInvReturnAmount = (
+    inv: SalesInvoice,
+    lines: typeof invReturnForm.items
+  ): number => {
+    const maxAmt = Math.max(0, Number((inv.total_amount - Number(inv.returned_amount || 0)).toFixed(2)));
+    const scale = Number(inv.subtotal_amount || 0) > 0 ? Number(inv.total_amount) / Number(inv.subtotal_amount) : 1;
+    const sum = lines.reduce(
+      (s, l) => s + (l.sold_qty_kg > 0 ? (l.return_qty_kg / l.sold_qty_kg) * l.line_total * scale : 0),
+      0
+    );
+    return Math.min(maxAmt, Number(sum.toFixed(2)));
+  };
+
+  const handleSubmitSalesReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!returningInvoice) return;
+    if (invReturnForm.return_amount <= 0) {
+      onNotify(isBn ? 'ফেরতের টাকার পরিমাণ শূন্যের বেশি হতে হবে।' : 'Return amount must be greater than zero.', 'err');
+      return;
+    }
+    const activeLines = invReturnForm.items.filter((l) => l.return_qty_kg > 0);
+    if (invReturnForm.return_type === 'PHYSICAL_RETURN' && activeLines.length === 0) {
+      onNotify(isBn ? 'অন্তত একটি পণ্যের ফেরত পরিমাণ লিখুন।' : 'Enter return quantity for at least one item.', 'err');
+      return;
+    }
+
+    setInvReturnSubmitting(true);
+    try {
+      const res = await apiMutate<{ status: string; return_record: SalesReturn }>({
+        endpoint: `/api/v1/sales-invoices/${returningInvoice.id}/return`,
+        payload: {
+          return_type: invReturnForm.return_type,
+          items:
+            invReturnForm.return_type === 'PHYSICAL_RETURN'
+              ? activeLines.map((l) => ({
+                  invoice_item_id: l.invoice_item_id,
+                  return_bags: l.return_bags,
+                  return_qty_kg: l.return_qty_kg,
+                }))
+              : [],
+          return_amount: invReturnForm.return_amount,
+          refund_mode: invReturnForm.refund_mode,
+          account_id: invReturnForm.refund_mode === 'CASH_REFUND' ? invReturnForm.account_id || undefined : undefined,
+          reason: invReturnForm.reason,
+        },
+        module: 'Sales Return',
+        summary: `Sales return on ${returningInvoice.invoice_no} · ৳${invReturnForm.return_amount.toLocaleString('en-IN')}`,
+      });
+      if (res.offlineQueued) {
+        onNotify(isBn ? 'অফলাইন: বিক্রয় ফেরত সিঙ্ক কিউতে জমা হয়েছে।' : 'Offline: Sales return queued for sync.', 'warn');
+      } else if (res.data?.return_record) {
+        setLastSalesReturnPrint({ ret: res.data.return_record, invoice: returningInvoice });
+        onNotify(
+          isBn
+            ? `বিক্রয় ফেরত (${res.data.return_record.return_no}) সম্পন্ন হয়েছে। স্টক ও কাস্টমার লেজার আপডেট হয়েছে।`
+            : `Sales return (${res.data.return_record.return_no}) completed.`,
+          'ok'
+        );
+      }
+      setReturningInvoice(null);
+      onRefresh();
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setInvReturnSubmitting(false);
+    }
+  };
+
+  const openPaddyReturnModal = (sale: DirectPaddySale) => {
+    const maxQty = Math.max(0, Number((sale.qty_kg - Number(sale.returned_qty_kg || 0)).toFixed(3)));
+    const maxAmt = Math.max(0, Number((sale.total_amount - Number(sale.returned_amount || 0)).toFixed(2)));
+    const hasPhysicalLeft = maxQty > 0.01;
+    const defaultAmt = hasPhysicalLeft && sale.qty_kg > 0
+      ? Math.min(maxAmt, Number(((maxQty / sale.qty_kg) * sale.total_amount).toFixed(2)))
+      : maxAmt;
+    const remJute = Number(sale.jute_bag_count || 0) > 0 && Number(sale.returned_qty_kg || 0) === 0 ? Number(sale.jute_bag_count) : 0;
+    const remPlastic = Number(sale.plastic_bag_count || 0) > 0 && Number(sale.returned_qty_kg || 0) === 0 ? Number(sale.plastic_bag_count) : 0;
+
+    setReturningPaddySale(sale);
+    setPsReturnForm({
+      return_type: hasPhysicalLeft ? 'PHYSICAL_RETURN' : 'FINANCIAL_ADJUSTMENT',
+      return_qty_kg: hasPhysicalLeft ? maxQty : 0,
+      return_jute_bags: hasPhysicalLeft ? remJute : 0,
+      return_plastic_bags: hasPhysicalLeft ? remPlastic : 0,
+      return_amount: defaultAmt,
+      refund_mode: 'ADJUST_RECEIVABLE',
+      account_id: refundAccounts[0]?.id || 0,
+      reason: '',
+    });
+  };
+
+  const handleSubmitPaddySaleReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!returningPaddySale) return;
+    if (psReturnForm.return_amount <= 0) {
+      onNotify(isBn ? 'ফেরতের টাকার পরিমাণ শূন্যের বেশি হতে হবে।' : 'Return amount must be greater than zero.', 'err');
+      return;
+    }
+    if (psReturnForm.return_type === 'PHYSICAL_RETURN' && psReturnForm.return_qty_kg <= 0) {
+      onNotify(isBn ? 'ফেরত ধানের ওজন (কেজি) শূন্যের বেশি হতে হবে।' : 'Return weight (kg) must be greater than zero.', 'err');
+      return;
+    }
+
+    setPsReturnSubmitting(true);
+    try {
+      const res = await apiMutate<{ status: string; return_record: PaddySaleReturn }>({
+        endpoint: `/api/v1/paddy-sales/${returningPaddySale.id}/return`,
+        payload: {
+          return_type: psReturnForm.return_type,
+          return_qty_kg: psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT' ? 0 : psReturnForm.return_qty_kg,
+          return_jute_bags: psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT' ? 0 : psReturnForm.return_jute_bags,
+          return_plastic_bags: psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT' ? 0 : psReturnForm.return_plastic_bags,
+          return_amount: psReturnForm.return_amount,
+          refund_mode: psReturnForm.refund_mode,
+          account_id: psReturnForm.refund_mode === 'CASH_REFUND' ? psReturnForm.account_id || undefined : undefined,
+          reason: psReturnForm.reason,
+        },
+        module: 'Paddy Sale Return',
+        summary: `Paddy sale return on ${returningPaddySale.sale_no} · ৳${psReturnForm.return_amount.toLocaleString('en-IN')}`,
+      });
+      if (res.offlineQueued) {
+        onNotify(isBn ? 'অফলাইন: ধান বিক্রয় ফেরত সিঙ্ক কিউতে জমা হয়েছে।' : 'Offline: Paddy sale return queued for sync.', 'warn');
+      } else if (res.data?.return_record) {
+        setLastPaddyReturnPrint({ ret: res.data.return_record, sale: returningPaddySale });
+        onNotify(
+          isBn
+            ? `ধান বিক্রয় ফেরত (${res.data.return_record.return_no}) সম্পন্ন হয়েছে। স্টক ও কাস্টমার হিসাব আপডেট হয়েছে।`
+            : `Direct paddy sale return (${res.data.return_record.return_no}) completed.`,
+          'ok'
+        );
+      }
+      setReturningPaddySale(null);
+      onRefresh();
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setPsReturnSubmitting(false);
+    }
+  };
+
+  if (hideFinancials) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div>
+            <h2 className="text-base font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Truck className="w-5 h-5 text-amber-600" />
+              {isBn ? 'ডেলিভারি চালান — গোডাউন কপি (দর ও টাকা-মুক্ত)' : 'Delivery Challans — Godown Copy (Non-Financial)'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isBn
+                ? 'এখানে শুধু গুদামের নাম, পণ্যের নাম এবং বস্তা ও ওজনের পরিমাণ দেখানো হয় — কোনো টাকার হিসাব নেই।'
+                : 'Shows strictly Godown Name, Product Name, and Quantity (bags & kg) for warehouse dispatch.'}
+            </p>
+          </div>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={challanSearch}
+              onChange={(e) => setChallanSearch(e.target.value)}
+              placeholder={isBn ? 'চালান, গুদাম, পণ্য বা গাড়ি খুঁজুন...' : 'Search challan, godown, item...'}
+              className="w-full pl-9 pr-3 py-2 min-h-[42px] text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+          </div>
+        </div>
+
+        {filteredChallans.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-10 text-center text-xs text-slate-500">
+            {isBn ? 'কোনো ডেলিভারি চালান পাওয়া যায়নি।' : 'No delivery challans found.'}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {filteredChallans.map((c) => (
+              <div
+                key={`${c.source_type}-${c.source_id}`}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{c.challan_no}</span>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                        {c.source_type === 'PADDY_SALE' ? (isBn ? 'ধান' : 'Paddy') : isBn ? 'চাল / উপজাত' : 'Rice / By-Product'}
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">{c.customer_name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {String(c.created_at || '').slice(0, 16)}
+                      {c.vehicle_no ? ` · 🚚 ${c.vehicle_no}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono text-xs shrink-0">
+                    <div className="font-bold text-slate-900 dark:text-white">{c.total_bags} {isBn ? 'বস্তা' : 'bags'}</div>
+                    <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                      {Number(c.total_qty_kg || 0).toLocaleString('en-IN')} kg
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  {c.items.map((it, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate">{it.item_name}</div>
+                        <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium truncate">
+                          {isBn ? 'গুদাম:' : 'Godown:'} {it.warehouse_name}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {it.bag_count > 0 ? `${it.bag_count} ${isBn ? 'বস্তা' : 'bags'}` : '-'}
+                          {it.pack_size_kg ? ` × ${it.pack_size_kg}kg` : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                          {Number(it.qty_kg || 0).toLocaleString('en-IN')} kg
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openQr(c.challan_no, c.qr_code_uid)}
+                    className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <QrCode className="w-3.5 h-3.5" /> QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportDeliveryChallanPdf(c, 'en', 'open')}
+                    className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> {isBn ? 'চালান EN' : 'Challan EN'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportDeliveryChallanPdf(c, 'bn', 'open')}
+                    className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> {isBn ? 'চালান বাংলা' : 'Challan BN'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {qrPreview && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-xl p-6 max-w-xs w-full text-center space-y-3">
+              <h4 className="text-sm font-display font-semibold">
+                {t('sales.gatePassTitle')} — {qrPreview.code}
+              </h4>
+              <img src={qrPreview.dataUrl} alt={`QR ${qrPreview.code}`} className="mx-auto rounded-lg border border-slate-200" />
+              <button
+                type="button"
+                onClick={() => setQrPreview(null)}
+                className="w-full py-2.5 min-h-[44px] rounded-xl bg-slate-900 dark:bg-amber-600 text-white text-xs font-medium"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -492,6 +914,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
           >
             {t('sales.tabPaddy')}
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('challans')}
+            className={`flex-1 sm:flex-initial px-3.5 py-2 min-h-[40px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 ${
+              subTab === 'challans' ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-sm' : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <Truck className="w-3.5 h-3.5" />
+            <span>{isBn ? 'ডেলিভারি চালান (গোডাউন)' : 'Delivery Challans'}</span>
+          </button>
         </div>
 
         {subTab === 'rice' ? (
@@ -503,7 +935,7 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
             <Plus className="w-4 h-4" />
             <span>{showInvForm ? t('common.close') : t('sales.newInvoice')}</span>
           </button>
-        ) : (
+        ) : subTab === 'paddy' ? (
           <button
             type="button"
             onClick={() => setShowPaddySaleForm(!showPaddySaleForm)}
@@ -512,8 +944,66 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
             <Plus className="w-4 h-4" />
             <span>{showPaddySaleForm ? t('common.close') : t('sales.newPaddySale')}</span>
           </button>
-        )}
+        ) : null}
       </div>
+
+      {lastSalesReturnPrint && (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="font-medium text-amber-900 dark:text-amber-200">
+            {isBn
+              ? `বিক্রয় ফেরত রসিদ ${lastSalesReturnPrint.ret.return_no} (${lastSalesReturnPrint.invoice.invoice_no}) প্রস্তুত:`
+              : `Sales Return Slip ${lastSalesReturnPrint.ret.return_no} ready:`}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => exportSalesReturnSlipPdf(lastSalesReturnPrint.ret, lastSalesReturnPrint.invoice, 'en', 'open')}
+              className="px-3 py-1.5 rounded-lg border border-amber-400 bg-white dark:bg-slate-900 font-semibold"
+            >
+              Return Slip EN
+            </button>
+            <button
+              type="button"
+              onClick={() => exportSalesReturnSlipPdf(lastSalesReturnPrint.ret, lastSalesReturnPrint.invoice, 'bn', 'open')}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold"
+            >
+              ফেরত রসিদ বাংলা
+            </button>
+            <button type="button" onClick={() => setLastSalesReturnPrint(null)} className="p-1 text-slate-400 hover:text-slate-600">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {lastPaddyReturnPrint && (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="font-medium text-amber-900 dark:text-amber-200">
+            {isBn
+              ? `ধান বিক্রয় ফেরত রসিদ ${lastPaddyReturnPrint.ret.return_no} (${lastPaddyReturnPrint.sale.sale_no}) প্রস্তুত:`
+              : `Paddy Sale Return Slip ${lastPaddyReturnPrint.ret.return_no} ready:`}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => exportPaddySaleReturnSlipPdf(lastPaddyReturnPrint.ret, lastPaddyReturnPrint.sale, 'en', 'open')}
+              className="px-3 py-1.5 rounded-lg border border-amber-400 bg-white dark:bg-slate-900 font-semibold"
+            >
+              Return Slip EN
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPaddySaleReturnSlipPdf(lastPaddyReturnPrint.ret, lastPaddyReturnPrint.sale, 'bn', 'open')}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold"
+            >
+              ফেরত রসিদ বাংলা
+            </button>
+            <button type="button" onClick={() => setLastPaddyReturnPrint(null)} className="p-1 text-slate-400 hover:text-slate-600">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: PRINCIPAL PRODUCTS & BY-PRODUCTS (BAG-BASED SELLING) */}
       {subTab === 'rice' && (
@@ -871,6 +1361,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
             ) : (
               invoices.map((inv) => {
                 const margin = inv.total_amount - inv.total_cogs;
+                const retAmt = Number(inv.returned_amount || 0);
+                const retQty = Number(inv.returned_qty_kg || 0);
+                const canReturn = inv.total_amount - retAmt > 0.01;
                 return (
                   <div key={inv.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -888,6 +1381,11 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                             </div>
                           ))}
                         </div>
+                        {retAmt > 0 && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[10px] font-semibold">
+                            {isBn ? `ফেরত: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)` : `Returned: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)`}
+                          </div>
+                        )}
                       </div>
                       <div className="text-right shrink-0">
                         <div className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
@@ -900,27 +1398,57 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 pt-1">
+                    {inv.return_logs && inv.return_logs.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {inv.return_logs.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => exportSalesReturnSlipPdf(r, inv, lang, 'open')}
+                            className="px-2 py-1 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-[10px] font-mono text-red-700 dark:text-red-300"
+                          >
+                            {r.return_no} (-৳{Number(r.return_amount).toLocaleString('en-IN')})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => openQr(inv.invoice_no, inv.qr_code_uid)}
-                        className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
                       >
                         <QrCode className="w-3.5 h-3.5" /> QR
                       </button>
                       <button
                         type="button"
-                        onClick={() => exportSalesInvoicePdf(inv, 'en', 'open')}
-                        className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        onClick={() => exportDeliveryChallanPdf(salesInvoiceToDeliveryChallan(inv), lang, 'open')}
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs font-semibold"
                       >
-                        <Eye className="w-3.5 h-3.5" /> EN
+                        <Truck className="w-3.5 h-3.5" /> {isBn ? 'ডেলিভারি চালান' : 'Delivery Challan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportSalesInvoicePdf(inv, 'en', 'open')}
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> {isBn ? 'বিল EN' : 'Bill EN'}
                       </button>
                       <button
                         type="button"
                         onClick={() => exportSalesInvoicePdf(inv, 'bn', 'open')}
-                        className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
                       >
-                        <Eye className="w-3.5 h-3.5" /> বাংলা
+                        <Eye className="w-3.5 h-3.5" /> {isBn ? 'বিল বাংলা' : 'Bill বাংলা'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canReturn}
+                        onClick={() => openSalesReturnModal(inv)}
+                        className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold disabled:opacity-40"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> {isBn ? 'বিক্রয় ফেরত' : 'Return'}
                       </button>
                     </div>
                   </div>
@@ -947,9 +1475,15 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {invoices.map((inv) => {
                     const margin = inv.total_amount - inv.total_cogs;
+                    const retAmt = Number(inv.returned_amount || 0);
+                    const retQty = Number(inv.returned_qty_kg || 0);
+                    const canReturn = inv.total_amount - retAmt > 0.01;
                     return (
                       <tr key={inv.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3 font-mono font-medium">{inv.invoice_no}</td>
+                        <td className="px-4 py-3 font-mono font-medium">
+                          <div>{inv.invoice_no}</div>
+                          {inv.vehicle_no && <div className="text-[10px] text-slate-400">{inv.vehicle_no}</div>}
+                        </td>
                         <td className="px-4 py-3">
                           <div className="font-medium text-slate-900 dark:text-white">{inv.customer_name}</div>
                           <div className="text-slate-500">
@@ -963,9 +1497,31 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                               )
                               .join(', ')}
                           </div>
+                          {retAmt > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[10px] font-semibold">
+                                {isBn ? `ফেরত: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)` : `Returned: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)`}
+                              </span>
+                              {(inv.return_logs || []).map((r) => (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => exportSalesReturnSlipPdf(r, inv, lang, 'open')}
+                                  className="px-1.5 py-0.5 rounded border border-red-200 dark:border-red-900/50 text-[10px] font-mono text-red-700 dark:text-red-300 hover:bg-red-50"
+                                >
+                                  {r.return_no}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums font-medium">
-                          ৳{inv.total_amount.toLocaleString('en-IN')}
+                          <div>৳{inv.total_amount.toLocaleString('en-IN')}</div>
+                          {retAmt > 0 && (
+                            <div className="text-[10px] text-amber-700 dark:text-amber-400">
+                              {isBn ? 'নিট:' : 'Net:'} ৳{Math.max(0, inv.total_amount - retAmt).toLocaleString('en-IN')}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-500">
                           ৳{inv.total_cogs.toLocaleString('en-IN')}
@@ -986,19 +1542,36 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                             </button>
                             <button
                               type="button"
+                              onClick={() => exportDeliveryChallanPdf(salesInvoiceToDeliveryChallan(inv), lang, 'open')}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                              title={isBn ? 'গোডাউনের জন্য দর-মুক্ত ডেলিভারি চালান' : 'Financial-free Godown Delivery Challan'}
+                            >
+                              <Truck className="w-3 h-3" /> {isBn ? 'ডেলিভারি চালান' : 'Challan'}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => exportSalesInvoicePdf(inv, 'en', 'open')}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium whitespace-nowrap shrink-0"
-                              title={isBn ? 'নতুন ট্যাবে ইংরেজি চালান PDF দেখুন' : 'View English Challan PDF in new tab'}
+                              title={isBn ? 'নতুন ট্যাবে ইংরেজি বিল PDF দেখুন' : 'View English Invoice PDF'}
                             >
-                              <Eye className="w-3 h-3" /> {isBn ? 'চালান EN' : 'View EN'}
+                              <Eye className="w-3 h-3" /> {isBn ? 'বিল EN' : 'View EN'}
                             </button>
                             <button
                               type="button"
                               onClick={() => exportSalesInvoicePdf(inv, 'bn', 'open')}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium whitespace-nowrap shrink-0"
-                              title={isBn ? 'নতুন ট্যাবে বাংলা চালান PDF দেখুন' : 'View Bangla Challan PDF in new tab'}
+                              title={isBn ? 'নতুন ট্যাবে বাংলা বিল PDF দেখুন' : 'View Bangla Invoice PDF'}
                             >
-                              <Eye className="w-3 h-3" /> {isBn ? 'চালান বাংলা' : 'View বাংলা'}
+                              <Eye className="w-3 h-3" /> {isBn ? 'বিল বাংলা' : 'View বাংলা'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canReturn}
+                              onClick={() => openSalesReturnModal(inv)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-40"
+                              title={isBn ? 'চাল ও উপজাত বিক্রয় ফেরত' : 'Sales Return'}
+                            >
+                              <RotateCcw className="w-3 h-3" /> {isBn ? 'ফেরত' : 'Return'}
                             </button>
                           </div>
                         </td>
@@ -1449,6 +2022,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                 const div = Number(s.settlement_unit_kg || 75.5);
                 const sRate = Number(s.settlement_rate || Number((s.rate_per_kg * div).toFixed(2)));
                 const margin = s.total_amount - s.cogs_amount;
+                const retAmt = Number(s.returned_amount || 0);
+                const retQty = Number(s.returned_qty_kg || 0);
+                const canReturn = s.total_amount - retAmt > 0.01;
                 return (
                   <div key={s.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -1467,6 +2043,11 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                             </span>
                           )}
                         </div>
+                        {retAmt > 0 && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[10px] font-semibold">
+                            {isBn ? `ফেরত: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)` : `Returned: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)`}
+                          </div>
+                        )}
                       </div>
                       <div className="text-right shrink-0">
                         <div className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
@@ -1481,27 +2062,57 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 pt-1">
+                    {s.return_logs && s.return_logs.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {s.return_logs.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => exportPaddySaleReturnSlipPdf(r, s, lang, 'open')}
+                            className="px-2 py-1 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-[10px] font-mono text-red-700 dark:text-red-300"
+                          >
+                            {r.return_no} (-৳{Number(r.return_amount).toLocaleString('en-IN')})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => openQr(s.sale_no, s.qr_code_uid)}
-                        className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
                       >
                         <QrCode className="w-3.5 h-3.5" /> QR
                       </button>
                       <button
                         type="button"
-                        onClick={() => exportDirectPaddySalePdf(s, 'en', 'open')}
-                        className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        onClick={() => exportDeliveryChallanPdf(paddySaleToDeliveryChallan(s), lang, 'open')}
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs font-semibold"
                       >
-                        <Eye className="w-3.5 h-3.5" /> EN
+                        <Truck className="w-3.5 h-3.5" /> {isBn ? 'ডেলিভারি চালান' : 'Delivery Challan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportDirectPaddySalePdf(s, 'en', 'open')}
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> {isBn ? 'বিল EN' : 'Bill EN'}
                       </button>
                       <button
                         type="button"
                         onClick={() => exportDirectPaddySalePdf(s, 'bn', 'open')}
-                        className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
                       >
-                        <Eye className="w-3.5 h-3.5" /> বাংলা
+                        <Eye className="w-3.5 h-3.5" /> {isBn ? 'বিল বাংলা' : 'Bill বাংলা'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canReturn}
+                        onClick={() => openPaddyReturnModal(s)}
+                        className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold disabled:opacity-40"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> {isBn ? 'ধান ফেরত' : 'Return'}
                       </button>
                     </div>
                   </div>
@@ -1540,6 +2151,9 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                       const loss = Number(s.weight_loss_kg || 0);
                       const payWt = Number(s.payment_weight_kg || s.qty_kg || 0);
                       const netWt = Math.max(0, Number((payWt - loss).toFixed(2)));
+                      const retAmt = Number(s.returned_amount || 0);
+                      const retQty = Number(s.returned_qty_kg || 0);
+                      const canReturn = s.total_amount - retAmt > 0.01;
                       return (
                         <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                           <td className="px-4 py-3">
@@ -1552,6 +2166,23 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                           <td className="px-4 py-3">
                             <div className="font-medium text-slate-900 dark:text-white">{s.customer_name}</div>
                             <div className="text-[11px] text-slate-500">{s.payment_status}</div>
+                            {retAmt > 0 && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                <span className="px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[10px] font-semibold">
+                                  {isBn ? `ফেরত: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)` : `Returned: ৳${retAmt.toLocaleString('en-IN')} (${retQty} kg)`}
+                                </span>
+                                {(s.return_logs || []).map((r) => (
+                                  <button
+                                    key={r.id}
+                                    type="button"
+                                    onClick={() => exportPaddySaleReturnSlipPdf(r, s, lang, 'open')}
+                                    className="px-1.5 py-0.5 rounded border border-red-200 dark:border-red-900/50 text-[10px] font-mono text-red-700 dark:text-red-300 hover:bg-red-50"
+                                  >
+                                    {r.return_no}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <div>{s.item_name}</div>
@@ -1570,7 +2201,12 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                             <div className="text-[11px] text-slate-500">/{unitDiv} {t('common.kg')}</div>
                           </td>
                           <td className="px-4 py-3 text-right font-mono tabular-nums font-medium">
-                            ৳{s.total_amount.toLocaleString('en-IN')}
+                            <div>৳{s.total_amount.toLocaleString('en-IN')}</div>
+                            {retAmt > 0 && (
+                              <div className="text-[10px] text-amber-700 dark:text-amber-400">
+                                {isBn ? 'নিট:' : 'Net:'} ৳{Math.max(0, s.total_amount - retAmt).toLocaleString('en-IN')}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-500">
                             ৳{s.cogs_amount.toLocaleString('en-IN')}
@@ -1587,19 +2223,36 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => exportDeliveryChallanPdf(paddySaleToDeliveryChallan(s), lang, 'open')}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                                title={isBn ? 'গোডাউনের জন্য দর-মুক্ত ডেলিভারি চালান' : 'Financial-free Godown Delivery Challan'}
+                              >
+                                <Truck className="w-3 h-3" /> {isBn ? 'ডেলিভারি চালান' : 'Challan'}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => exportDirectPaddySalePdf(s, 'en', 'open')}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium whitespace-nowrap shrink-0"
-                                title={isBn ? 'নতুন ট্যাবে ইংরেজি চালান PDF দেখুন' : 'View English Challan PDF in new tab'}
+                                title={isBn ? 'নতুন ট্যাবে ইংরেজি বিল PDF দেখুন' : 'View English Sale PDF'}
                               >
-                                <Eye className="w-3 h-3" /> {isBn ? 'চালান EN' : 'View EN'}
+                                <Eye className="w-3 h-3" /> {isBn ? 'বিল EN' : 'View EN'}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => exportDirectPaddySalePdf(s, 'bn', 'open')}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium whitespace-nowrap shrink-0"
-                                title={isBn ? 'নতুন ট্যাবে বাংলা চালান PDF দেখুন' : 'View Bangla Challan PDF in new tab'}
+                                title={isBn ? 'নতুন ট্যাবে বাংলা বিল PDF দেখুন' : 'View Bangla Sale PDF'}
                               >
-                                <Eye className="w-3 h-3" /> {isBn ? 'চালান বাংলা' : 'View বাংলা'}
+                                <Eye className="w-3 h-3" /> {isBn ? 'বিল বাংলা' : 'View বাংলা'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canReturn}
+                                onClick={() => openPaddyReturnModal(s)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-40"
+                                title={isBn ? 'সরাসরি ধান বিক্রয় ফেরত' : 'Direct Paddy Sale Return'}
+                              >
+                                <RotateCcw className="w-3 h-3" /> {isBn ? 'ফেরত' : 'Return'}
                               </button>
                             </div>
                           </td>
@@ -1613,6 +2266,539 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
           </div>
         </div>
       )}
+
+      {/* TAB 3: FINANCIAL-FREE GODOWN DELIVERY CHALLANS */}
+      {subTab === 'challans' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div>
+              <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <Truck className="w-4 h-4 text-amber-600" />
+                {isBn ? 'আলাদা ডেলিভারি চালান — গোডাউন ম্যান কপি (কোনো টাকার হিসাব নেই)' : 'Separate Delivery Challans — Godown Copy (Zero Monetary Figures)'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isBn
+                  ? 'প্রতিটি বিক্রির আলাদা গোডাউন ডেলিভারি চালান: শুধু গুদামের নাম, পণ্যের নাম এবং বস্তা ও কেজি পরিমাণ থাকবে।'
+                  : 'Contains only Godown Name, Product Name, and Bag/Kg Quantity for Godown Man & gate pass.'}
+              </p>
+            </div>
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={challanSearch}
+                onChange={(e) => setChallanSearch(e.target.value)}
+                placeholder={isBn ? 'চালান, গুদাম, পণ্য বা গাড়ি খুঁজুন...' : 'Search challan, godown, item...'}
+                className="w-full pl-9 pr-3 py-2 min-h-[40px] text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          {filteredChallans.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-8 text-center text-xs text-slate-500">
+              {isBn ? 'কোনো ডেলিভারি চালান নেই।' : 'No delivery challans found.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {filteredChallans.map((c) => (
+                <div
+                  key={`${c.source_type}-${c.source_id}`}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{c.challan_no}</span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                          {c.source_type === 'PADDY_SALE' ? (isBn ? 'ধান' : 'Paddy') : isBn ? 'চাল / উপজাত' : 'Rice / By-Product'}
+                        </span>
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">{c.customer_name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {String(c.created_at || '').slice(0, 16)}
+                        {c.vehicle_no ? ` · 🚚 ${c.vehicle_no}` : ''}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono text-xs shrink-0">
+                      <div className="font-bold text-slate-900 dark:text-white">{c.total_bags} {isBn ? 'বস্তা' : 'bags'}</div>
+                      <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                        {Number(c.total_qty_kg || 0).toLocaleString('en-IN')} kg
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {c.items.map((it, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">{it.item_name}</div>
+                          <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium truncate">
+                            {isBn ? 'গুদাম:' : 'Godown:'} {it.warehouse_name}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {it.bag_count > 0 ? `${it.bag_count} ${isBn ? 'বস্তা' : 'bags'}` : '-'}
+                            {it.pack_size_kg ? ` × ${it.pack_size_kg}kg` : ''}
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {Number(it.qty_kg || 0).toLocaleString('en-IN')} kg
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openQr(c.challan_no, c.qr_code_uid)}
+                      className="flex items-center justify-center gap-1 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <QrCode className="w-3.5 h-3.5" /> QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportDeliveryChallanPdf(c, 'en', 'open')}
+                      className="flex items-center justify-center gap-1 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> Challan EN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportDeliveryChallanPdf(c, 'bn', 'open')}
+                      className="flex items-center justify-center gap-1 min-h-[40px] rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> চালান বাংলা
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SALES INVOICE RETURN MODAL (RICE & BY-PRODUCTS) */}
+      {returningInvoice && (() => {
+        const maxAmt = Math.max(0, Number((returningInvoice.total_amount - Number(returningInvoice.returned_amount || 0)).toFixed(2)));
+        const hasPhysicalLeft = invReturnForm.items.some((l) => l.max_qty_kg > 0.01);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <form
+              onSubmit={handleSubmitSalesReturn}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-2xl w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <h4 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-red-600" />
+                    {isBn ? `চাল ও উপজাত বিক্রয় ফেরত — ${returningInvoice.invoice_no}` : `Sales Return — ${returningInvoice.invoice_no}`}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {returningInvoice.customer_name} · {isBn ? 'সর্বোচ্চ ফেরতযোগ্য:' : 'Max Returnable:'} ৳{maxAmt.toLocaleString('en-IN')}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setReturningInvoice(null)} className="p-1 text-slate-400 hover:text-slate-600">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs">
+                <button
+                  type="button"
+                  disabled={!hasPhysicalLeft}
+                  onClick={() =>
+                    setInvReturnForm((prev) => ({
+                      ...prev,
+                      return_type: 'PHYSICAL_RETURN',
+                      return_amount: recalcInvReturnAmount(returningInvoice, prev.items),
+                    }))
+                  }
+                  className={`px-3 py-2 min-h-[40px] rounded-lg font-medium transition-colors disabled:opacity-40 ${
+                    invReturnForm.return_type === 'PHYSICAL_RETURN'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {isBn ? 'পণ্য স্টকে ফেরত + বিল সমন্বয়' : 'Stock Return + Credit'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInvReturnForm((prev) => ({
+                      ...prev,
+                      return_type: 'FINANCIAL_ADJUSTMENT',
+                    }))
+                  }
+                  className={`px-3 py-2 min-h-[40px] rounded-lg font-medium transition-colors ${
+                    invReturnForm.return_type === 'FINANCIAL_ADJUSTMENT'
+                      ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {isBn ? 'শুধু টাকা/বিল সংশোধন' : 'Bill Adjustment Only'}
+                </button>
+              </div>
+
+              {invReturnForm.return_type === 'PHYSICAL_RETURN' && (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {isBn ? 'ফেরতযোগ্য পণ্য ও গুদাম অনুযায়ী পরিমাণ লিখুন:' : 'Specify returned bags & kg per invoice item:'}
+                  </div>
+                  {invReturnForm.items.map((row, idx) => (
+                    <div
+                      key={row.invoice_item_id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
+                    >
+                      <div className="sm:col-span-5">
+                        <div className="font-semibold text-slate-900 dark:text-white">{row.item_name}</div>
+                        <div className="text-[11px] text-amber-700 dark:text-amber-400">{row.warehouse_name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          {isBn ? 'সর্বোচ্চ:' : 'Max:'} {row.max_bags} {isBn ? 'বস্তা' : 'bags'} / {row.max_qty_kg} kg
+                        </div>
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'ফেরত বস্তা' : 'Return Bags'}</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={row.max_bags}
+                          value={row.return_bags}
+                          onChange={(e) => {
+                            const bags = Math.min(row.max_bags, Math.max(0, Math.round(Number(e.target.value))));
+                            const qty = Math.min(row.max_qty_kg, Number((bags * row.pack_size_kg).toFixed(3)));
+                            const nextItems = invReturnForm.items.map((x, i) =>
+                              i === idx ? { ...x, return_bags: bags, return_qty_kg: qty } : x
+                            );
+                            setInvReturnForm((prev) => ({
+                              ...prev,
+                              items: nextItems,
+                              return_amount: recalcInvReturnAmount(returningInvoice, nextItems),
+                            }));
+                          }}
+                          className="w-full px-2.5 py-2 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] text-slate-500 mb-0.5">{isBn ? 'ফেরত ওজন (কেজি)' : 'Return Weight (kg)'}</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={row.max_qty_kg}
+                          step="0.01"
+                          value={row.return_qty_kg}
+                          onChange={(e) => {
+                            const qty = Math.min(row.max_qty_kg, Math.max(0, Number(e.target.value)));
+                            const nextItems = invReturnForm.items.map((x, i) =>
+                              i === idx ? { ...x, return_qty_kg: qty } : x
+                            );
+                            setInvReturnForm((prev) => ({
+                              ...prev,
+                              items: nextItems,
+                              return_amount: recalcInvReturnAmount(returningInvoice, nextItems),
+                            }));
+                          }}
+                          className="w-full px-2.5 py-2 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-medium mb-1">{isBn ? 'মোট ফেরত / ক্রেডিট মূল্য (৳) *' : 'Return Credit Amount (৳) *'}</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    max={Math.max(0.01, maxAmt)}
+                    step="0.01"
+                    required
+                    value={invReturnForm.return_amount}
+                    onChange={(e) => setInvReturnForm({ ...invReturnForm, return_amount: Math.max(0, Number(e.target.value)) })}
+                    className="w-full px-3 py-2.5 min-h-[44px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">{isBn ? 'টাকা সমন্বয়ের ধরন' : 'Refund Mode'}</label>
+                  <select
+                    value={invReturnForm.refund_mode}
+                    onChange={(e) => setInvReturnForm({ ...invReturnForm, refund_mode: e.target.value as 'ADJUST_RECEIVABLE' | 'CASH_REFUND' })}
+                    className="w-full px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="ADJUST_RECEIVABLE">
+                      {isBn ? 'কাস্টমার বকেয়া / লেজার থেকে বাদ দিন' : 'Adjust Customer Receivable Ledger'}
+                    </option>
+                    <option value="CASH_REFUND">
+                      {isBn ? 'কাস্টমারকে নগদ / ব্যাংক থেকে ফেরত দিন' : 'Cash / Bank Refund to Customer'}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              {invReturnForm.refund_mode === 'CASH_REFUND' && (
+                <div className="text-xs">
+                  <label className="block font-medium mb-1">{isBn ? 'ফেরত প্রদানকারী অ্যাকাউন্ট' : 'Refund Paid From Account'}</label>
+                  <select
+                    value={invReturnForm.account_id}
+                    onChange={(e) => setInvReturnForm({ ...invReturnForm, account_id: Number(e.target.value) })}
+                    className="w-full px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    {refundAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="text-xs">
+                <label className="block font-medium mb-1">{isBn ? 'ফেরত / সংশোধনের কারণ' : 'Return Reason'}</label>
+                <input
+                  type="text"
+                  value={invReturnForm.reason}
+                  onChange={(e) => setInvReturnForm({ ...invReturnForm, reason: e.target.value })}
+                  placeholder={isBn ? 'যেমন: বস্তা ফেরত বা ওজন/মান সংক্রান্ত সমন্বয়' : 'Reason for return / adjustment'}
+                  className="w-full px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setReturningInvoice(null)}
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={invReturnSubmitting}
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {invReturnSubmitting ? t('common.saving') : isBn ? 'বিক্রয় ফেরত নিশ্চিত করুন' : 'Confirm Sales Return'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* DIRECT PADDY SALE RETURN MODAL */}
+      {returningPaddySale && (() => {
+        const maxPhysical = Math.max(0, Number((returningPaddySale.qty_kg - Number(returningPaddySale.returned_qty_kg || 0)).toFixed(3)));
+        const maxAmt = Math.max(0, Number((returningPaddySale.total_amount - Number(returningPaddySale.returned_amount || 0)).toFixed(2)));
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <form
+              onSubmit={handleSubmitPaddySaleReturn}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-lg w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <h4 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-red-600" />
+                    {isBn ? `সরাসরি ধান বিক্রয় ফেরত — ${returningPaddySale.sale_no}` : `Paddy Sale Return — ${returningPaddySale.sale_no}`}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {returningPaddySale.customer_name} · {returningPaddySale.item_name} ({returningPaddySale.warehouse_name})
+                  </p>
+                  <p className="text-[11px] font-mono text-amber-700 dark:text-amber-400 mt-0.5">
+                    {isBn
+                      ? `সর্বোচ্চ ফেরতযোগ্য ওজন: ${maxPhysical} kg · মূল্য: ৳${maxAmt.toLocaleString('en-IN')}`
+                      : `Max Returnable: ${maxPhysical} kg · ৳${maxAmt.toLocaleString('en-IN')}`}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setReturningPaddySale(null)} className="p-1 text-slate-400 hover:text-slate-600">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs">
+                <button
+                  type="button"
+                  disabled={maxPhysical <= 0.01}
+                  onClick={() => {
+                    const propAmt =
+                      returningPaddySale.qty_kg > 0
+                        ? Math.min(maxAmt, Number(((maxPhysical / returningPaddySale.qty_kg) * returningPaddySale.total_amount).toFixed(2)))
+                        : maxAmt;
+                    setPsReturnForm((prev) => ({
+                      ...prev,
+                      return_type: 'PHYSICAL_RETURN',
+                      return_qty_kg: maxPhysical,
+                      return_amount: propAmt,
+                    }));
+                  }}
+                  className={`px-3 py-2 min-h-[40px] rounded-lg font-medium transition-colors disabled:opacity-40 ${
+                    psReturnForm.return_type === 'PHYSICAL_RETURN'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {isBn ? 'ধান স্টক ফেরত + টাকা সমন্বয়' : 'Stock Return + Credit'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPsReturnForm((prev) => ({
+                      ...prev,
+                      return_type: 'FINANCIAL_ADJUSTMENT',
+                      return_qty_kg: 0,
+                    }))
+                  }
+                  className={`px-3 py-2 min-h-[40px] rounded-lg font-medium transition-colors ${
+                    psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT'
+                      ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {isBn ? 'শুধু টাকা/বিল সংশোধন' : 'Bill Adjustment Only'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-medium mb-1">
+                    {psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT'
+                      ? isBn
+                        ? 'ওজন (ঐচ্ছিক, কেজি)'
+                        : 'Weight Note (Optional)'
+                      : isBn
+                      ? 'ফেরত ধানের ওজন (কেজি) *'
+                      : 'Return Qty (kg) *'}
+                  </label>
+                  <input
+                    type="number"
+                    min={psReturnForm.return_type === 'PHYSICAL_RETURN' ? '0.01' : '0'}
+                    max={Math.max(0.01, maxPhysical)}
+                    step="0.01"
+                    required={psReturnForm.return_type === 'PHYSICAL_RETURN'}
+                    disabled={psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT'}
+                    value={psReturnForm.return_qty_kg}
+                    onChange={(e) => {
+                      const qty = Math.min(maxPhysical, Math.max(0, Number(e.target.value)));
+                      const propAmt =
+                        returningPaddySale.qty_kg > 0
+                          ? Math.min(maxAmt, Number(((qty / returningPaddySale.qty_kg) * returningPaddySale.total_amount).toFixed(2)))
+                          : maxAmt;
+                      setPsReturnForm({
+                        ...psReturnForm,
+                        return_qty_kg: qty,
+                        return_amount: qty > 0 ? propAmt : psReturnForm.return_amount,
+                      });
+                    }}
+                    className="w-full px-3 py-2.5 min-h-[44px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">{isBn ? 'ফেরত / ক্রেডিট মূল্য (৳) *' : 'Return Credit Amount (৳) *'}</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    max={Math.max(0.01, maxAmt)}
+                    step="0.01"
+                    required
+                    value={psReturnForm.return_amount}
+                    onChange={(e) => setPsReturnForm({ ...psReturnForm, return_amount: Math.max(0, Number(e.target.value)) })}
+                    className="w-full px-3 py-2.5 min-h-[44px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">{isBn ? 'ফেরত চট বস্তা' : 'Return Jute Bags'}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT'}
+                    value={psReturnForm.return_jute_bags}
+                    onChange={(e) => setPsReturnForm({ ...psReturnForm, return_jute_bags: Math.max(0, Number(e.target.value)) })}
+                    className="w-full px-3 py-2.5 min-h-[44px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">{isBn ? 'ফেরত প্লাস্টিক বস্তা' : 'Return Plastic Bags'}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={psReturnForm.return_type === 'FINANCIAL_ADJUSTMENT'}
+                    value={psReturnForm.return_plastic_bags}
+                    onChange={(e) => setPsReturnForm({ ...psReturnForm, return_plastic_bags: Math.max(0, Number(e.target.value)) })}
+                    className="w-full px-3 py-2.5 min-h-[44px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-medium mb-1">{isBn ? 'টাকা সমন্বয়ের ধরন' : 'Refund Mode'}</label>
+                  <select
+                    value={psReturnForm.refund_mode}
+                    onChange={(e) => setPsReturnForm({ ...psReturnForm, refund_mode: e.target.value as 'ADJUST_RECEIVABLE' | 'CASH_REFUND' })}
+                    className="w-full px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="ADJUST_RECEIVABLE">
+                      {isBn ? 'কাস্টমার বকেয়া / লেজার থেকে বাদ দিন' : 'Adjust Customer Receivable Ledger'}
+                    </option>
+                    <option value="CASH_REFUND">
+                      {isBn ? 'কাস্টমারকে নগদ / ব্যাংক ফেরত দিন' : 'Cash / Bank Refund to Customer'}
+                    </option>
+                  </select>
+                </div>
+                {psReturnForm.refund_mode === 'CASH_REFUND' && (
+                  <div>
+                    <label className="block font-medium mb-1">{isBn ? 'ফেরত প্রদানকারী অ্যাকাউন্ট' : 'Refund Account'}</label>
+                    <select
+                      value={psReturnForm.account_id}
+                      onChange={(e) => setPsReturnForm({ ...psReturnForm, account_id: Number(e.target.value) })}
+                      className="w-full px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      {refundAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="text-xs">
+                <label className="block font-medium mb-1">{isBn ? 'ফেরতের কারণ' : 'Return Reason'}</label>
+                <input
+                  type="text"
+                  value={psReturnForm.reason}
+                  onChange={(e) => setPsReturnForm({ ...psReturnForm, reason: e.target.value })}
+                  placeholder={isBn ? 'কারণ লিখুন' : 'Reason'}
+                  className="w-full px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setReturningPaddySale(null)}
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={psReturnSubmitting}
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {psReturnSubmitting ? t('common.saving') : isBn ? 'ধান বিক্রয় ফেরত নিশ্চিত করুন' : 'Confirm Paddy Return'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {qrPreview && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">

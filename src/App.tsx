@@ -47,6 +47,14 @@ import { useOnlineStatus } from './hooks/usePWAInstall';
 import { useI18n } from './i18n/I18nContext';
 import { getActiveCompanySettings, setActiveCompanySettings } from './utils/companySettings';
 import { isPaddyItem } from './utils/itemFilters';
+import {
+  applyThemePalette,
+  getStoredDarkMode,
+  getStoredThemePalette,
+  storeDarkMode,
+  THEME_PALETTES,
+  type ThemePaletteId,
+} from './utils/themePalette';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import {
   ApiError,
@@ -65,6 +73,7 @@ import type {
   ChatalBatch,
   CompanySettings,
   DashboardSummary,
+  DeliveryChallan,
   DirectPaddySale,
   DryingBatch,
   EmployeeUser,
@@ -102,23 +111,37 @@ type NavKey =
   | 'accounting'
   | 'admin';
 
-const NAV_ITEMS: Array<{ key: NavKey; labelKey: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: 'dashboard', labelKey: 'nav.dashboard', icon: BarChart3 },
-  { key: 'procurement', labelKey: 'nav.procurement', icon: Truck },
-  { key: 'bags', labelKey: 'nav.bags', icon: ShoppingBag },
-  { key: 'inventory', labelKey: 'nav.inventory', icon: Boxes },
-  { key: 'warehouses', labelKey: 'nav.warehouses', icon: WarehouseIcon },
-  { key: 'units', labelKey: 'nav.units', icon: Ruler },
-  { key: 'categories', labelKey: 'nav.categories', icon: Layers },
-  { key: 'products', labelKey: 'nav.products', icon: Package },
-  { key: 'production', labelKey: 'nav.production', icon: Factory },
-  { key: 'sales', labelKey: 'nav.sales', icon: ShoppingCart },
-  { key: 'weighbridge', labelKey: 'nav.weighbridge', icon: Scale },
-  { key: 'customers', labelKey: 'nav.customers', icon: Users },
-  { key: 'suppliers', labelKey: 'nav.suppliers', icon: UserCheck },
-  { key: 'accounting', labelKey: 'nav.accounting', icon: BookOpen },
-  { key: 'admin', labelKey: 'nav.admin', icon: Settings },
+type NavGroupKey = 'overview' | 'procurement' | 'operations' | 'finance';
+
+const NAV_ITEMS: Array<{
+  key: NavKey;
+  group: NavGroupKey;
+  labelKey: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { key: 'dashboard', group: 'overview', labelKey: 'nav.dashboard', icon: BarChart3 },
+  { key: 'procurement', group: 'procurement', labelKey: 'nav.procurement', icon: Truck },
+  { key: 'bags', group: 'procurement', labelKey: 'nav.bags', icon: ShoppingBag },
+  { key: 'inventory', group: 'procurement', labelKey: 'nav.inventory', icon: Boxes },
+  { key: 'warehouses', group: 'procurement', labelKey: 'nav.warehouses', icon: WarehouseIcon },
+  { key: 'units', group: 'procurement', labelKey: 'nav.units', icon: Ruler },
+  { key: 'categories', group: 'procurement', labelKey: 'nav.categories', icon: Layers },
+  { key: 'products', group: 'procurement', labelKey: 'nav.products', icon: Package },
+  { key: 'production', group: 'operations', labelKey: 'nav.production', icon: Factory },
+  { key: 'sales', group: 'operations', labelKey: 'nav.sales', icon: ShoppingCart },
+  { key: 'weighbridge', group: 'operations', labelKey: 'nav.weighbridge', icon: Scale },
+  { key: 'customers', group: 'finance', labelKey: 'nav.customers', icon: Users },
+  { key: 'suppliers', group: 'finance', labelKey: 'nav.suppliers', icon: UserCheck },
+  { key: 'accounting', group: 'finance', labelKey: 'nav.accounting', icon: BookOpen },
+  { key: 'admin', group: 'finance', labelKey: 'nav.admin', icon: Settings },
 ];
+
+const NAV_GROUP_LABELS: Record<NavGroupKey, { en: string; bn: string }> = {
+  overview: { en: 'Overview', bn: 'সারসংক্ষেপ' },
+  procurement: { en: 'Procurement & Stock', bn: 'ক্রয় ও মজুদ' },
+  operations: { en: 'Mill & Sales', bn: 'মিল ও বিক্রয়' },
+  finance: { en: 'Parties & Accounts', bn: 'পার্টি ও হিসাব' },
+};
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -184,7 +207,8 @@ export default function App() {
   } | null>(null);
   const [companySettings, setCompanySettings] = useState<CompanySettings>(() => getActiveCompanySettings());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => getStoredDarkMode());
+  const [themePalette, setThemePalette] = useState<ThemePaletteId>(() => getStoredThemePalette());
 
   const isOnline = useOnlineStatus();
   const [syncQueue, setSyncQueue] = useState<OfflineMutation[]>([]);
@@ -215,6 +239,7 @@ export default function App() {
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
   const [paddySales, setPaddySales] = useState<DirectPaddySale[]>([]);
+  const [deliveryChallans, setDeliveryChallans] = useState<DeliveryChallan[]>([]);
   const [weighLogs, setWeighLogs] = useState<WeighbridgeLog[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
@@ -307,12 +332,18 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    storeDarkMode(darkMode);
+    const activeMeta = THEME_PALETTES.find((p) => p.id === themePalette);
     if (isNativeAndroid()) {
       void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-      void StatusBar.setBackgroundColor({ color: '#0F172A' }).catch(() => {});
+      void StatusBar.setBackgroundColor({ color: activeMeta?.darkSurfaceHex || '#082423' }).catch(() => {});
       void StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
     }
-  }, [darkMode]);
+  }, [darkMode, themePalette]);
+
+  useEffect(() => {
+    applyThemePalette(themePalette);
+  }, [themePalette]);
 
   useEffect(() => {
     fetch(resolveApiUrl('/api/v1/company-settings'), {
@@ -338,7 +369,7 @@ export default function App() {
 
   const isGodownKeeper = user?.role_code === 'GODOWN_KEEPER';
   const allowedNavKeys: NavKey[] = isGodownKeeper
-    ? ['dashboard', 'procurement', 'bags', 'inventory', 'weighbridge']
+    ? ['dashboard', 'procurement', 'bags', 'inventory', 'sales', 'weighbridge']
     : NAV_ITEMS.map((n) => n.key);
   const visibleNavItems = NAV_ITEMS.filter((n) => allowedNavKeys.includes(n.key));
 
@@ -351,6 +382,9 @@ export default function App() {
   const getNavLabel = (key: NavKey, defaultLabelKey: string) => {
     if (isGodownKeeper && key === 'procurement') {
       return lang === 'bn' ? 'ধান গ্রহণ ও ওজন' : 'Paddy Intake';
+    }
+    if (isGodownKeeper && key === 'sales') {
+      return lang === 'bn' ? 'ডেলিভারি চালান' : 'Delivery Challans';
     }
     return t(defaultLabelKey);
   };
@@ -397,6 +431,7 @@ export default function App() {
         physicalOnly
           ? Promise.resolve({ chatal_batches: [] as ChatalBatch[] })
           : apiGet<{ chatal_batches: ChatalBatch[] }>('/api/v1/chatal-batches', 'cache_chatal'),
+        apiGet<{ challans: DeliveryChallan[] }>('/api/v1/delivery-challans', 'cache_delivery_challans'),
       ]);
 
       const authRejected = results.find(
@@ -413,7 +448,7 @@ export default function App() {
         return;
       }
 
-      const [dashRes, masterRes, lotsRes, ledgerRes, purRes, trfRes, dryRes, batRes, invRes, psRes, wbRes, chtRes] = results;
+      const [dashRes, masterRes, lotsRes, ledgerRes, purRes, trfRes, dryRes, batRes, invRes, psRes, wbRes, chtRes, dcRes] = results;
 
       if (dashRes.status === 'fulfilled') {
         setDashboard(dashRes.value);
@@ -441,6 +476,7 @@ export default function App() {
       if (psRes.status === 'fulfilled') setPaddySales(psRes.value.sales || []);
       if (wbRes.status === 'fulfilled') setWeighLogs(wbRes.value.logs || []);
       if (chtRes.status === 'fulfilled') setChatalBatches(chtRes.value.chatal_batches || []);
+      if (dcRes.status === 'fulfilled') setDeliveryChallans(dcRes.value.challans || []);
 
       if (physicalOnly) {
         setAccounts([]);
@@ -523,6 +559,7 @@ export default function App() {
     setDryingBatches([]);
     setInvoices([]);
     setPaddySales([]);
+    setDeliveryChallans([]);
     setAccounts([]);
     setPayments([]);
     setJournalEntries([]);
@@ -552,9 +589,9 @@ export default function App() {
       ? [
           { key: 'dashboard', icon: BarChart3, label: lang === 'bn' ? 'হোম' : 'Home' },
           { key: 'procurement', icon: Truck, label: lang === 'bn' ? 'ধান গ্রহণ' : 'Intake' },
-          { key: 'bags', icon: ShoppingBag, label: lang === 'bn' ? 'বস্তা' : 'Bags' },
+          { key: 'sales', icon: ShoppingCart, label: lang === 'bn' ? 'চালান' : 'Challans' },
           { key: 'inventory', icon: Boxes, label: lang === 'bn' ? 'স্টক' : 'Stock' },
-          { key: 'weighbridge', icon: Scale, label: lang === 'bn' ? 'স্কেল/QR' : 'Scale' },
+          { key: 'MENU', icon: Menu, label: lang === 'bn' ? 'মেনু' : 'Menu' },
         ]
       : [
           { key: 'dashboard', icon: BarChart3, label: lang === 'bn' ? 'হোম' : 'Home' },
@@ -564,58 +601,84 @@ export default function App() {
           { key: 'MENU', icon: Menu, label: lang === 'bn' ? 'মেনু' : 'Menu' },
         ];
 
+  const navGroups: NavGroupKey[] = ['overview', 'procurement', 'operations', 'finance'];
+  const userInitials = (user.full_name || 'U')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('') || 'U';
+
   return (
     <AppErrorBoundary>
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-[var(--theme-canvas-light)] dark:bg-[var(--theme-canvas-dark)] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
+      <aside className="hidden lg:flex lg:sticky lg:top-0 lg:h-screen w-72 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+        <div className="px-5 h-16 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3 shrink-0">
           {companySettings.logo_data_url ? (
             <img
               src={companySettings.logo_data_url}
               alt={companyDisplayName || 'Logo'}
-              className="w-8 h-8 rounded-lg bg-white border border-slate-200 dark:border-slate-700 object-contain p-0.5 shrink-0"
+              className="w-9 h-9 rounded-xl bg-white border border-slate-200 dark:border-slate-700 object-contain p-0.5 shrink-0"
             />
           ) : (
-            <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-amber-600 flex items-center justify-center text-amber-400 dark:text-white font-display font-bold text-xs shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-600 flex items-center justify-center text-white font-display font-bold text-xs shrink-0 shadow-xs">
               {companySettings.short_code || 'SG'}
             </div>
           )}
           <div className="min-w-0">
-            <div className="font-display font-bold text-sm tracking-tight truncate">
+            <div className="font-display font-bold text-base tracking-tight text-slate-900 dark:text-white truncate">
               {companyDisplayName || t('app.brand')}
             </div>
             {companyDisplayAddress && (
-              <div className="text-[10px] text-slate-400 truncate">{companyDisplayAddress}</div>
+              <div className="text-[11px] text-slate-500 truncate">{companyDisplayAddress}</div>
             )}
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.key;
+        <nav className="flex-1 px-3 py-3.5 space-y-4 overflow-y-auto">
+          {navGroups.map((grp) => {
+            const groupItems = visibleNavItems.filter((item) => item.group === grp);
+            if (groupItems.length === 0) return null;
             return (
-              <button
-                key={item.key}
-                onClick={() => setActiveTab(item.key)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-slate-900 text-white dark:bg-amber-600 dark:text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="whitespace-nowrap truncate">{getNavLabel(item.key, item.labelKey)}</span>
-              </button>
+              <div key={grp} className="space-y-1">
+                {grp !== 'overview' && (
+                  <div className="px-3 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                    {lang === 'bn' ? NAV_GROUP_LABELS[grp].bn : NAV_GROUP_LABELS[grp].en}
+                  </div>
+                )}
+                {groupItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      onClick={() => setActiveTab(item.key)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
+                        active
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
+                      <span className="whitespace-nowrap truncate">{getNavLabel(item.key, item.labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
-          <div>
-            <div className="font-medium text-slate-900 dark:text-white">{user.full_name}</div>
-            <div className="text-slate-500">{user.role_name} · {user.employee_code}</div>
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 font-display font-bold flex items-center justify-center shrink-0">
+              {userInitials}
+            </div>
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-900 dark:text-white truncate">{user.full_name}</div>
+              <div className="text-[11px] text-slate-500 truncate">{user.role_name} · {user.employee_code}</div>
+            </div>
           </div>
           <button
             type="button"
@@ -624,22 +687,49 @@ export default function App() {
               setPwdForm({ current_password: '', new_password: '', confirm_password: '' });
               setShowPwdModal(true);
             }}
-            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span>{lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন' : 'Change Password'}</span>
           </button>
+          <div className="flex items-center justify-between gap-2 px-1 py-1">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {lang === 'bn' ? 'থিম কালার' : 'Theme'}
+            </span>
+            <div className="flex items-center gap-1.5" role="group" aria-label={lang === 'bn' ? 'থিম কালার নির্বাচন' : 'Select theme color'}>
+              {THEME_PALETTES.map((p) => {
+                const selected = themePalette === p.id;
+                const label = lang === 'bn' ? p.nameBn : p.nameEn;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setThemePalette(p.id)}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={selected}
+                    className={`w-5 h-5 rounded-full transition-transform ${
+                      selected
+                        ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900 scale-110'
+                        : 'opacity-80 hover:opacity-100 hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: p.swatchHex }}
+                  />
+                );
+              })}
+            </div>
+          </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setDarkMode(!darkMode)}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               {darkMode ? <Sun className="w-3.5 h-3.5 shrink-0" /> : <Moon className="w-3.5 h-3.5 shrink-0" />}
               <span>{darkMode ? t('common.light') : t('common.dark')}</span>
             </button>
             <button
               onClick={handleLogout}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>{t('common.signOut')}</span>
@@ -674,29 +764,70 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {visibleNavItems.map((item) => {
-                const Icon = item.icon;
+            <nav className="flex-1 p-3 space-y-3.5 overflow-y-auto">
+              {navGroups.map((grp) => {
+                const groupItems = visibleNavItems.filter((item) => item.group === grp);
+                if (groupItems.length === 0) return null;
                 return (
-                  <button
-                    key={item.key}
-                    onClick={() => {
-                      setActiveTab(item.key);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                      activeTab === item.key
-                        ? 'bg-slate-900 text-white dark:bg-amber-600'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{getNavLabel(item.key, item.labelKey)}</span>
-                  </button>
+                  <div key={grp} className="space-y-1">
+                    {grp !== 'overview' && (
+                      <div className="px-3.5 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                        {lang === 'bn' ? NAV_GROUP_LABELS[grp].bn : NAV_GROUP_LABELS[grp].en}
+                      </div>
+                    )}
+                    {groupItems.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeTab === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          onClick={() => {
+                            setActiveTab(item.key);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-amber-600 text-white'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
+                          <span className="truncate">{getNavLabel(item.key, item.labelKey)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </nav>
             <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2 pb-[calc(0.875rem+env(safe-area-inset-bottom))]">
+              <div className="flex items-center justify-between gap-2 px-1 py-1.5">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {lang === 'bn' ? 'থিম কালার' : 'Theme Color'}
+                </span>
+                <div className="flex items-center gap-2" role="group" aria-label={lang === 'bn' ? 'থিম কালার নির্বাচন' : 'Select theme color'}>
+                  {THEME_PALETTES.map((p) => {
+                    const selected = themePalette === p.id;
+                    const label = lang === 'bn' ? p.nameBn : p.nameEn;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setThemePalette(p.id)}
+                        title={label}
+                        aria-label={label}
+                        aria-pressed={selected}
+                        className={`w-6 h-6 rounded-full transition-transform ${
+                          selected
+                            ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900 scale-110'
+                            : 'opacity-80 hover:opacity-100'
+                        }`}
+                        style={{ backgroundColor: p.swatchHex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -732,7 +863,7 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2.5">
+        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
@@ -783,9 +914,8 @@ export default function App() {
                     ? 'অফলাইন মোড চালু — সংযোগ ফিরলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে'
                     : 'Offline Mode — Sync will happen automatically when connectivity returns'
                 }
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-xs font-medium text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-100 dark:bg-orange-950/60 border border-orange-300 dark:border-orange-800 text-xs font-medium text-orange-800 dark:text-orange-300 whitespace-nowrap shrink-0"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-600 dark:bg-amber-400 animate-pulse shrink-0" />
                 <WifiOff className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">{t('common.offlineMode')}</span>
               </button>
@@ -800,7 +930,7 @@ export default function App() {
                 onClick={() => setLang('en')}
                 className={`min-h-[34px] px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   lang === 'en'
-                    ? 'bg-slate-900 text-white dark:bg-amber-600'
+                    ? 'bg-amber-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -811,7 +941,7 @@ export default function App() {
                 onClick={() => setLang('bn')}
                 className={`min-h-[34px] px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   lang === 'bn'
-                    ? 'bg-slate-900 text-white dark:bg-amber-600'
+                    ? 'bg-amber-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -953,12 +1083,15 @@ export default function App() {
             <SalesModule
               invoices={invoices}
               paddySales={paddySales}
+              deliveryChallans={deliveryChallans}
               customers={parties.filter((p) => Boolean(p.is_active) && (p.party_type === 'CUSTOMER' || p.party_type === 'BOTH'))}
               warehouses={warehouses.filter((w) => Boolean(w.is_active))}
               items={items.filter((i) => Boolean(i.is_active))}
               categories={categories}
               lots={lots}
               batches={batches}
+              accounts={accounts}
+              hideFinancials={isGodownKeeper}
               onRefresh={loadAllData}
               onNotify={notify}
             />
@@ -1169,7 +1302,7 @@ export default function App() {
             toast.tone === 'err'
               ? 'bg-red-600 text-white border-red-700'
               : toast.tone === 'warn'
-              ? 'bg-amber-600 text-white border-amber-700'
+              ? 'bg-orange-600 text-white border-orange-700'
               : 'bg-slate-900 text-white border-slate-800 dark:bg-white dark:text-slate-900'
           }`}
         >

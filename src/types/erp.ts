@@ -244,6 +244,22 @@ export interface PaddyPurchaseReturn {
   created_at: string;
 }
 
+export type PaddyPurchaseDocumentType = 'SCALE_SLIP' | 'CHALLAN' | 'MOISTURE_REPORT' | 'TRUCK_PHOTO' | 'OTHER';
+
+export interface PaddyPurchaseDocument {
+  id: number;
+  purchase_id: number;
+  doc_type: PaddyPurchaseDocumentType;
+  title: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  data_url?: string;
+  created_by?: number | null;
+  created_by_name?: string;
+  created_at: string;
+}
+
 export interface PaddyPurchase {
   id: number;
   client_uuid: string;
@@ -282,6 +298,8 @@ export interface PaddyPurchase {
   split_summary_json?: string;
   splits?: PaddyPurchaseSplit[];
   return_logs?: PaddyPurchaseReturn[];
+  documents?: PaddyPurchaseDocument[];
+  document_count?: number;
   pricing_status?: 'PENDING_RATE' | 'PRICED';
   paddy_condition?: 'RAW_WET' | 'DRIED';
   drying_logs?: PaddyPurchaseDryingLog[];
@@ -462,10 +480,41 @@ export interface DirectPaddySale {
   costing_method: CostingMethod;
   cogs_amount: number;
   paid_amount: number;
+  returned_qty_kg?: number;
+  returned_amount?: number;
+  return_logs?: PaddySaleReturn[];
   payment_status: 'UNPAID' | 'PARTIAL' | 'PAID';
   vehicle_no?: string;
   notes?: string;
   qr_code_uid: string;
+  created_at: string;
+}
+
+export interface PaddySaleReturn {
+  id: number;
+  client_uuid: string;
+  return_no: string;
+  sale_id: number;
+  sale_no?: string;
+  customer_id: number;
+  customer_name?: string;
+  item_id: number;
+  item_name?: string;
+  warehouse_id: number;
+  warehouse_name?: string;
+  return_type: 'PHYSICAL_RETURN' | 'FINANCIAL_ADJUSTMENT';
+  return_qty_kg: number;
+  return_bags: number;
+  return_jute_bags: number;
+  return_plastic_bags: number;
+  return_amount: number;
+  cogs_reversed?: number;
+  refund_mode: 'ADJUST_RECEIVABLE' | 'CASH_REFUND';
+  account_id?: number | null;
+  account_name?: string | null;
+  reason?: string;
+  created_by?: number;
+  created_by_name?: string;
   created_at: string;
 }
 
@@ -838,6 +887,45 @@ export interface SalesInvoiceItem {
   line_total: number;
   costing_method: CostingMethod;
   line_cogs: number;
+  returned_qty_kg?: number;
+  returned_bags?: number;
+}
+
+export interface SalesReturnItemEntry {
+  invoice_item_id?: number;
+  item_id: number;
+  item_name?: string;
+  warehouse_id: number;
+  warehouse_name?: string;
+  pack_size_kg?: number;
+  return_bags: number;
+  return_qty_kg: number;
+  return_amount: number;
+  cogs_reversed?: number;
+}
+
+export interface SalesReturn {
+  id: number;
+  client_uuid: string;
+  return_no: string;
+  invoice_id: number;
+  invoice_no?: string;
+  customer_id: number;
+  customer_name?: string;
+  return_type: 'PHYSICAL_RETURN' | 'FINANCIAL_ADJUSTMENT';
+  return_qty_kg: number;
+  return_bags: number;
+  return_amount: number;
+  cogs_reversed?: number;
+  refund_mode: 'ADJUST_RECEIVABLE' | 'CASH_REFUND';
+  account_id?: number | null;
+  account_name?: string | null;
+  items_json?: string;
+  items?: SalesReturnItemEntry[];
+  reason?: string;
+  created_by?: number;
+  created_by_name?: string;
+  created_at: string;
 }
 
 export interface SalesInvoice {
@@ -852,11 +940,41 @@ export interface SalesInvoice {
   total_amount: number;
   total_cogs: number;
   paid_amount: number;
+  returned_qty_kg?: number;
+  returned_amount?: number;
+  return_logs?: SalesReturn[];
   payment_status: 'UNPAID' | 'PARTIAL' | 'PAID';
   vehicle_no?: string;
   qr_code_uid: string;
   created_at: string;
   items: SalesInvoiceItem[];
+}
+
+export interface DeliveryChallanItem {
+  warehouse_id?: number;
+  warehouse_name: string;
+  item_id?: number;
+  item_name: string;
+  bag_count: number;
+  jute_bag_count?: number;
+  plastic_bag_count?: number;
+  pack_size_kg?: number;
+  qty_kg: number;
+}
+
+export interface DeliveryChallan {
+  id?: string;
+  source_type: 'SALES_INVOICE' | 'PADDY_SALE';
+  source_id: number;
+  challan_no: string;
+  ref_challan_no?: string;
+  customer_name: string;
+  vehicle_no: string;
+  qr_code_uid: string;
+  created_at: string;
+  total_bags: number;
+  total_qty_kg: number;
+  items: DeliveryChallanItem[];
 }
 
 export interface WeighbridgeLog {

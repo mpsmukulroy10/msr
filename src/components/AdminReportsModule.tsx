@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Send, ShieldAlert, Trash2, Upload, Users, X } from 'lucide-react';
+import { Building2, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Trash2, Upload, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { apiGet, apiMutate, getClientType, resolveApiUrl } from '../services/api';
-import { clearOfflineStorage } from '../services/offlineDb';
+import { apiGet, apiMutate, getClientType, getStoredToken, resolveApiUrl } from '../services/api';
+import { cacheSet, clearOfflineStorage } from '../services/offlineDb';
 import { setActiveCompanySettings } from '../utils/companySettings';
 import type {
   Account,
@@ -125,6 +125,15 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
     audit_logs: AuditLog[];
     sync_logs: Array<{ id: number; client_uuid: string; client_type: string; endpoint: string; status: string; conflict_reason?: string; employee_name: string; synced_at: string }>;
   } | null>(null);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [selectedAuditIds, setSelectedAuditIds] = useState<number[]>([]);
+  const [selectedSyncIds, setSelectedSyncIds] = useState<number[]>([]);
+  const [confirmDeleteAuditId, setConfirmDeleteAuditId] = useState<number | null>(null);
+  const [confirmDeleteSyncId, setConfirmDeleteSyncId] = useState<number | null>(null);
+  const [confirmBulkAudit, setConfirmBulkAudit] = useState<'selected' | 'all' | null>(null);
+  const [confirmBulkSync, setConfirmBulkSync] = useState<'selected' | 'all' | null>(null);
+  const [deletingLogs, setDeletingLogs] = useState(false);
+  const isOwner = currentUser.role_code === 'OWNER';
   const [backups, setBackups] = useState<Array<{ id: number; backup_name: string; file_size_bytes: number; created_by_name: string; created_at: string }>>([]);
 
   const [empForm, setEmpForm] = useState({
@@ -236,9 +245,158 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
   useEffect(() => {
     if (requestedSubTab === 'messaging' && canManageSms) {
       void loadTabDetails('messaging');
+    } else if (requestedSubTab === 'audit' || requestedSubTab === 'employees' || requestedSubTab === 'backup') {
+      void loadTabDetails(requestedSubTab);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedSubTab]);
+
+  const filteredAuditLogs = useMemo(() => {
+    if (!auditData) return [];
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return auditData.audit_logs;
+    return auditData.audit_logs.filter(
+      (log) =>
+        log.action.toLowerCase().includes(q) ||
+        log.employee_name.toLowerCase().includes(q) ||
+        log.entity_type.toLowerCase().includes(q) ||
+        log.entity_id.toLowerCase().includes(q) ||
+        (log.after_json || '').toLowerCase().includes(q)
+    );
+  }, [auditData, auditSearch]);
+
+  const filteredSyncLogs = useMemo(() => {
+    if (!auditData) return [];
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return auditData.sync_logs;
+    return auditData.sync_logs.filter(
+      (s) =>
+        s.endpoint.toLowerCase().includes(q) ||
+        s.employee_name.toLowerCase().includes(q) ||
+        s.status.toLowerCase().includes(q) ||
+        s.client_uuid.toLowerCase().includes(q) ||
+        (s.conflict_reason || '').toLowerCase().includes(q)
+    );
+  }, [auditData, auditSearch]);
+
+  const handleDeleteSingleAuditLog = async (id: number) => {
+    if (!isOwner) return;
+    setDeletingLogs(true);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(resolveApiUrl(`/api/v1/audit-logs/${id}`), {
+        method: 'DELETE',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          'X-Client-Type': getClientType(),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to delete audit log');
+      setConfirmDeleteAuditId(null);
+      setSelectedAuditIds((prev) => prev.filter((item) => item !== id));
+      setAuditData((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, audit_logs: prev.audit_logs.filter((l) => l.id !== id) };
+        void cacheSet('cache_audit_logs', next);
+        return next;
+      });
+      onNotify(isBn ? 'অডিট লগ এন্ট্রিটি মুছে ফেলা হয়েছে।' : 'Audit log entry deleted.', 'ok');
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDeletingLogs(false);
+    }
+  };
+
+  const handleDeleteSingleSyncLog = async (id: number) => {
+    if (!isOwner) return;
+    setDeletingLogs(true);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(resolveApiUrl(`/api/v1/sync-logs/${id}`), {
+        method: 'DELETE',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          'X-Client-Type': getClientType(),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to delete sync log');
+      setConfirmDeleteSyncId(null);
+      setSelectedSyncIds((prev) => prev.filter((item) => item !== id));
+      setAuditData((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, sync_logs: prev.sync_logs.filter((s) => s.id !== id) };
+        void cacheSet('cache_audit_logs', next);
+        return next;
+      });
+      onNotify(isBn ? 'সিঙ্ক লগ এন্ট্রিটি মুছে ফেলা হয়েছে।' : 'Sync log entry deleted.', 'ok');
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDeletingLogs(false);
+    }
+  };
+
+  const handleBulkDeleteLogs = async (target: 'audit' | 'sync', mode: 'selected' | 'all') => {
+    if (!isOwner) return;
+    const ids = target === 'audit' ? selectedAuditIds : selectedSyncIds;
+    if (mode === 'selected' && ids.length === 0) return;
+    setDeletingLogs(true);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(resolveApiUrl('/api/v1/audit-logs/bulk-delete'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          'X-Client-Type': getClientType(),
+        },
+        body: JSON.stringify({ target, mode, ids: mode === 'selected' ? ids : undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to delete logs');
+
+      if (target === 'audit') {
+        setConfirmBulkAudit(null);
+        const removedSet = new Set(ids);
+        setSelectedAuditIds([]);
+        setAuditData((prev) => {
+          if (!prev) return prev;
+          const next = {
+            ...prev,
+            audit_logs: mode === 'all' ? [] : prev.audit_logs.filter((l) => !removedSet.has(l.id)),
+          };
+          void cacheSet('cache_audit_logs', next);
+          return next;
+        });
+      } else {
+        setConfirmBulkSync(null);
+        const removedSet = new Set(ids);
+        setSelectedSyncIds([]);
+        setAuditData((prev) => {
+          if (!prev) return prev;
+          const next = {
+            ...prev,
+            sync_logs: mode === 'all' ? [] : prev.sync_logs.filter((s) => !removedSet.has(s.id)),
+          };
+          void cacheSet('cache_audit_logs', next);
+          return next;
+        });
+      }
+      onNotify(
+        isBn
+          ? `${Number(data.count ?? 0)}টি লগ সফলভাবে মুছে ফেলা হয়েছে।`
+          : `Deleted ${Number(data.count ?? 0)} log entry(s).`,
+        'ok'
+      );
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setDeletingLogs(false);
+    }
+  };
 
   const handleSaveSmsSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1714,58 +1872,396 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
         </div>
       )}
 
-      {subTab === 'audit' && auditData && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs font-semibold">
-              <ShieldAlert className="w-4 h-4 text-amber-600" />
-              <span>{t('adm.auditTrail')}</span>
+      {subTab === 'audit' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                placeholder={isBn ? 'অডিট বা সিঙ্ক লগ খুঁজুন (নাম, অ্যাকশন, UUID)...' : 'Search audit or sync logs (action, staff, UUID)...'}
+                className="w-full pl-9 pr-3 py-2 min-h-[40px] text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[480px] overflow-y-auto">
-              {auditData.audit_logs.map((log) => (
-                <div key={log.id} className="p-3.5 text-xs space-y-1">
-                  <div className="flex justify-between font-medium">
-                    <span className="font-mono text-slate-900 dark:text-white">{log.action}</span>
-                    <span className="font-mono text-slate-500">{log.created_at}</span>
-                  </div>
-                  <div className="text-slate-600 dark:text-slate-400">
-                    {log.employee_name} · {log.entity_type} ({log.entity_id})
-                  </div>
-                  {log.after_json && (
-                    <pre className="text-[11px] font-mono bg-slate-50 dark:bg-slate-950 p-2 rounded overflow-x-auto text-slate-600 dark:text-slate-400">
-                      {log.after_json}
-                    </pre>
-                  )}
-                </div>
-              ))}
+            <div className="flex items-center gap-2">
+              {isOwner && (
+                <span className="text-[11px] text-slate-500 hidden sm:inline">
+                  {isBn
+                    ? 'অ্যাডমিন হিসেবে ভুল অডিট বা কনফ্লিক্ট সিঙ্ক লগ মুছে ঠিক করতে পারবেন'
+                    : 'As Admin, select or delete mistaken audit/sync log entries'}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadTabDetails('audit')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isBn ? 'রিফ্রেশ' : 'Refresh'}</span>
+              </button>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold">
-              {t('adm.syncLog')}
+          {!auditData ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {[1, 2].map((sk) => (
+                <div key={sk} className="h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+              ))}
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[480px] overflow-y-auto">
-              {auditData.sync_logs.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500">{t('adm.noSync')}</div>
-              ) : (
-                auditData.sync_logs.map((s) => (
-                  <div key={s.id} className="p-3.5 text-xs space-y-1">
-                    <div className="flex justify-between font-medium">
-                      <span className="font-mono">{s.endpoint}</span>
-                      <span className={s.status === 'CONFLICT' ? 'text-red-600 font-mono' : 'text-emerald-700 font-mono'}>
-                        {s.status}
-                      </span>
-                    </div>
-                    <div className="text-slate-500 font-mono text-[11px]">
-                      {s.client_type} · {s.employee_name} · UUID {s.client_uuid.slice(0, 12)}...
-                    </div>
-                    {s.conflict_reason && <div className="text-red-600 text-[11px]">{s.conflict_reason}</div>}
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Audit Trail Panel */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    {isOwner && filteredAuditLogs.length > 0 && (
+                      <input
+                        type="checkbox"
+                        checked={
+                          filteredAuditLogs.length > 0 &&
+                          filteredAuditLogs.every((l) => selectedAuditIds.includes(l.id))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedAuditIds(filteredAuditLogs.map((l) => l.id));
+                          } else {
+                            setSelectedAuditIds([]);
+                          }
+                        }}
+                        aria-label={isBn ? 'সব অডিট লগ সিলেক্ট করুন' : 'Select all audit logs'}
+                        className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                      />
+                    )}
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>{t('adm.auditTrail')}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                      {filteredAuditLogs.length}
+                    </span>
                   </div>
-                ))
-              )}
+
+                  {isOwner && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {selectedAuditIds.length > 0 && (
+                        confirmBulkAudit === 'selected' ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingLogs}
+                              onClick={() => void handleBulkDeleteLogs('audit', 'selected')}
+                              className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+                            >
+                              {isBn ? `নিশ্চিত (${selectedAuditIds.length})` : `Confirm (${selectedAuditIds.length})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBulkAudit(null)}
+                              className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700"
+                            >
+                              {t('common.cancel')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBulkAudit('selected')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 font-medium whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{isBn ? `নির্বাচিত মুছুন (${selectedAuditIds.length})` : `Delete (${selectedAuditIds.length})`}</span>
+                          </button>
+                        )
+                      )}
+
+                      {auditData.audit_logs.length > 0 && (
+                        confirmBulkAudit === 'all' ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingLogs}
+                              onClick={() => void handleBulkDeleteLogs('audit', 'all')}
+                              className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+                            >
+                              {isBn ? 'সব মুছে ফেলুন' : 'Confirm Clear All'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBulkAudit(null)}
+                              className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700"
+                            >
+                              {t('common.cancel')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBulkAudit('all')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/20 text-slate-600 dark:text-slate-300 hover:text-red-700 whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{isBn ? 'সব মুছুন' : 'Clear All'}</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[500px] overflow-y-auto">
+                  {filteredAuditLogs.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      {isBn ? 'কোনো অডিট লগ পাওয়া যায়নি।' : 'No audit logs found.'}
+                    </div>
+                  ) : (
+                    filteredAuditLogs.map((log) => {
+                      const isConfirming = confirmDeleteAuditId === log.id;
+                      const isChecked = selectedAuditIds.includes(log.id);
+                      return (
+                        <div key={log.id} className="p-3.5 text-xs space-y-1.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              {isOwner && (
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    setSelectedAuditIds((prev) =>
+                                      e.target.checked ? [...prev, log.id] : prev.filter((x) => x !== log.id)
+                                    );
+                                  }}
+                                  className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <span className="font-mono font-semibold text-slate-900 dark:text-white break-all">{log.action}</span>
+                                <div className="text-slate-600 dark:text-slate-400 mt-0.5">
+                                  {log.employee_name} · {log.entity_type} ({log.entity_id})
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono text-[11px] text-slate-500">{log.created_at}</span>
+                              {isOwner && (
+                                isConfirming ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={deletingLogs}
+                                      onClick={() => void handleDeleteSingleAuditLog(log.id)}
+                                      className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-semibold disabled:opacity-50"
+                                    >
+                                      {isBn ? 'মুছুন' : 'Delete'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteAuditId(null)}
+                                      className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-[10px]"
+                                    >
+                                      {isBn ? 'না' : 'No'}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAuditId(log.id)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                    title={isBn ? 'এই অডিট লগ মুছুন' : 'Delete this audit log'}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+                          {log.after_json && (
+                            <pre className="text-[11px] font-mono bg-slate-50 dark:bg-slate-950 p-2 rounded overflow-x-auto text-slate-600 dark:text-slate-400">
+                              {log.after_json}
+                            </pre>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Sync Logs Panel */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    {isOwner && filteredSyncLogs.length > 0 && (
+                      <input
+                        type="checkbox"
+                        checked={
+                          filteredSyncLogs.length > 0 &&
+                          filteredSyncLogs.every((s) => selectedSyncIds.includes(s.id))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedSyncIds(filteredSyncLogs.map((s) => s.id));
+                          } else {
+                            setSelectedSyncIds([]);
+                          }
+                        }}
+                        aria-label={isBn ? 'সব সিঙ্ক লগ সিলেক্ট করুন' : 'Select all sync logs'}
+                        className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                      />
+                    )}
+                    <span>{t('adm.syncLog')}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                      {filteredSyncLogs.length}
+                    </span>
+                  </div>
+
+                  {isOwner && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {selectedSyncIds.length > 0 && (
+                        confirmBulkSync === 'selected' ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingLogs}
+                              onClick={() => void handleBulkDeleteLogs('sync', 'selected')}
+                              className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+                            >
+                              {isBn ? `নিশ্চিত (${selectedSyncIds.length})` : `Confirm (${selectedSyncIds.length})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBulkSync(null)}
+                              className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700"
+                            >
+                              {t('common.cancel')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBulkSync('selected')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 font-medium whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{isBn ? `নির্বাচিত মুছুন (${selectedSyncIds.length})` : `Delete (${selectedSyncIds.length})`}</span>
+                          </button>
+                        )
+                      )}
+
+                      {auditData.sync_logs.length > 0 && (
+                        confirmBulkSync === 'all' ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingLogs}
+                              onClick={() => void handleBulkDeleteLogs('sync', 'all')}
+                              className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+                            >
+                              {isBn ? 'সব মুছে ফেলুন' : 'Confirm Clear All'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBulkSync(null)}
+                              className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700"
+                            >
+                              {t('common.cancel')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBulkSync('all')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/20 text-slate-600 dark:text-slate-300 hover:text-red-700 whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{isBn ? 'সব মুছুন' : 'Clear All'}</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[500px] overflow-y-auto">
+                  {filteredSyncLogs.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">{t('adm.noSync')}</div>
+                  ) : (
+                    filteredSyncLogs.map((s) => {
+                      const isConfirming = confirmDeleteSyncId === s.id;
+                      const isChecked = selectedSyncIds.includes(s.id);
+                      return (
+                        <div key={s.id} className="p-3.5 text-xs space-y-1 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              {isOwner && (
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    setSelectedSyncIds((prev) =>
+                                      e.target.checked ? [...prev, s.id] : prev.filter((x) => x !== s.id)
+                                    );
+                                  }}
+                                  className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <span className="font-mono font-medium break-all">{s.endpoint}</span>
+                                <div className="text-slate-500 font-mono text-[11px] mt-0.5">
+                                  {s.client_type} · {s.employee_name} · UUID {s.client_uuid.slice(0, 12)}...
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={
+                                  s.status === 'CONFLICT' || s.status === 'FAILED'
+                                    ? 'text-red-600 dark:text-red-400 font-mono font-semibold'
+                                    : 'text-emerald-700 dark:text-emerald-400 font-mono font-semibold'
+                                }
+                              >
+                                {s.status}
+                              </span>
+                              {isOwner && (
+                                isConfirming ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={deletingLogs}
+                                      onClick={() => void handleDeleteSingleSyncLog(s.id)}
+                                      className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-semibold disabled:opacity-50"
+                                    >
+                                      {isBn ? 'মুছুন' : 'Delete'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteSyncId(null)}
+                                      className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-[10px]"
+                                    >
+                                      {isBn ? 'না' : 'No'}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteSyncId(s.id)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                    title={isBn ? 'এই সিঙ্ক লগ মুছুন' : 'Delete this sync log'}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+                          {s.conflict_reason && <div className="text-red-600 dark:text-red-400 text-[11px]">{s.conflict_reason}</div>}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 

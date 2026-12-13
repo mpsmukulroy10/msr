@@ -1516,7 +1516,7 @@ export const ChatalKhamalPanel: React.FC<ChatalKhamalPanelProps> = ({
                               </td>
                               <td className="px-3 py-2.5 text-right font-mono tabular-nums">
                                 {isPendingWt ? (
-                                  <span className="text-amber-700 dark:text-amber-400">
+                                  <span className="text-orange-700 dark:text-orange-400">
                                     {isBn ? 'ওজন অপেক্ষমাণ' : 'Weight Pending'}
                                   </span>
                                 ) : (

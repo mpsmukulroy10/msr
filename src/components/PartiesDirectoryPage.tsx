@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
+  CheckCircle2,
+  Download,
   Edit3,
   FileSpreadsheet,
   FileText,
@@ -11,6 +14,7 @@ import {
   Power,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
@@ -27,6 +31,7 @@ import type {
   VoucherType,
 } from '../types/erp';
 import { computePartyDueAdvance } from '../utils/partyBalance';
+import { downloadSamplePartiesCsv, parsePartiesCsv, type ParsedPartyCsvResult } from '../utils/partyCsv';
 import { exportExcelWorkbook, exportPartyStatementPdf, exportPdfTableReport } from '../utils/reports';
 import { SupplierBagLedgerPanel } from './SupplierBagLedgerPanel';
 
@@ -99,6 +104,20 @@ export const PartiesDirectoryPage: React.FC<PartiesDirectoryPageProps> = ({
   const [ledgerData, setLedgerData] = useState<PartyLedgerResponse | null>(null);
   const [loadingLedger, setLoadingLedger] = useState(false);
 
+  // CSV Import Modal state
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [csvParsed, setCsvParsed] = useState<ParsedPartyCsvResult | null>(null);
+  const [csvSkipDuplicates, setCsvSkipDuplicates] = useState(true);
+  const [csvImporting, setCsvImporting] = useState(false);
+  const [csvSummary, setCsvSummary] = useState<{
+    created_count: number;
+    skipped_count: number;
+    error_count: number;
+    skipped_rows?: Array<{ rowNumber: number; name: string; reason: string }>;
+    errors?: Array<{ rowNumber: number; name: string; reason: string }>;
+  } | null>(null);
+
   const cashBankAccounts = useMemo(() => {
     const list = accounts.filter(
       (a) =>
@@ -164,6 +183,117 @@ export const PartiesDirectoryPage: React.FC<PartiesDirectoryPageProps> = ({
       is_active: true,
     });
     setFormOpen(true);
+  };
+
+  const openCsvImportModal = () => {
+    setCsvFileName('');
+    setCsvParsed(null);
+    setCsvSummary(null);
+    setCsvSkipDuplicates(true);
+    setCsvModalOpen(true);
+  };
+
+  const handleCsvFileSelected = async (file: File | null | undefined) => {
+    if (!file) return;
+    setCsvSummary(null);
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify(isBn ? 'ফাইলের সাইজ ৫ মেগাবাইটের কম হতে হবে।' : 'CSV file must be smaller than 5 MB.', 'err');
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = parsePartiesCsv(text, mode, lang);
+      if (parsed.rows.length === 0) {
+        onNotify(
+          isBn
+            ? 'CSV ফাইলে কোনো ডেটা সারি পাওয়া যায়নি। নমুনা CSV দেখে সঠিক ফরম্যাট ব্যবহার করুন।'
+            : 'No data rows found in the CSV file. Check the sample template.',
+          'warn'
+        );
+        setCsvFileName(file.name);
+        setCsvParsed(null);
+        return;
+      }
+      if (parsed.rows.length > 500) {
+        onNotify(
+          isBn
+            ? 'একবারে সর্বোচ্চ ৫০০ সারি আপলোড করা যাবে। ফাইলটি ভাগ করে নিন।'
+            : 'Maximum 500 rows can be uploaded per batch. Please split larger files.',
+          'warn'
+        );
+      }
+      setCsvFileName(file.name);
+      setCsvParsed(parsed);
+    } catch {
+      onNotify(isBn ? 'CSV ফাইলটি পড়া যায়নি।' : 'Unable to read the selected CSV file.', 'err');
+    }
+  };
+
+  const handleSubmitCsvImport = async () => {
+    if (!csvParsed) return;
+    const validRows = csvParsed.rows.filter((r) => r.valid).slice(0, 500);
+    if (validRows.length === 0) {
+      onNotify(isBn ? 'আপলোড করার মতো কোনো সঠিক সারি নেই।' : 'No valid rows available to import.', 'err');
+      return;
+    }
+    setCsvImporting(true);
+    try {
+      const res = await apiMutate<{
+        created_count: number;
+        skipped_count: number;
+        error_count: number;
+        skipped_rows?: Array<{ rowNumber: number; name: string; reason: string }>;
+        errors?: Array<{ rowNumber: number; name: string; reason: string }>;
+      }>({
+        endpoint: '/api/v1/parties/import',
+        method: 'POST',
+        payload: {
+          default_party_type: mode,
+          skip_duplicates: csvSkipDuplicates,
+          rows: validRows.map((r) => ({
+            rowNumber: r.rowNumber,
+            name: r.name,
+            party_type: r.party_type,
+            contact_person: r.contact_person,
+            phone: r.phone,
+            email: r.email,
+            tax_id: r.tax_id,
+            address: r.address,
+            opening_balance_type: r.opening_balance_type,
+            opening_balance: r.opening_balance,
+            credit_limit: r.credit_limit,
+            is_active: r.is_active,
+          })),
+        },
+        module: `${mode} CSV Import`,
+        summary: `CSV Import ${validRows.length} ${mode.toLowerCase()}(s)`,
+      });
+
+      if (res.offlineQueued) {
+        onNotify(
+          isBn
+            ? `অফলাইন: ${validRows.length}টি ${titleLabel} সিঙ্ক কিউতে জমা হয়েছে।`
+            : `Offline: ${validRows.length} ${titleLabel.toLowerCase()} row(s) queued for sync.`,
+          'warn'
+        );
+        setCsvModalOpen(false);
+        return;
+      }
+
+      const summary = res.data || { created_count: validRows.length, skipped_count: 0, error_count: 0 };
+      setCsvSummary(summary);
+      onNotify(
+        isBn
+          ? `CSV ইমপোর্ট সম্পন্ন: ${summary.created_count}টি যোগ হয়েছে, ${summary.skipped_count}টি ডুপ্লিকেট বাদ পড়েছে।`
+          : `CSV import complete: ${summary.created_count} added, ${summary.skipped_count} duplicate(s) skipped.`,
+        summary.created_count > 0 ? 'ok' : 'warn'
+      );
+      onRefresh();
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setCsvImporting(false);
+    }
   };
 
   const openEditForm = (p: Party) => {
@@ -576,6 +706,13 @@ export const PartiesDirectoryPage: React.FC<PartiesDirectoryPageProps> = ({
             className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> {t('rep.excelBn')}
+          </button>
+          <button
+            type="button"
+            onClick={openCsvImportModal}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-950/70 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" /> {isBn ? 'CSV আপলোড' : 'Import CSV'}
           </button>
           <button
             onClick={openCreateForm}
@@ -1145,6 +1282,212 @@ export const PartiesDirectoryPage: React.FC<PartiesDirectoryPageProps> = ({
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* CSV Import Modal */}
+      {csvModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <h4 className="text-base font-display font-semibold text-slate-900 dark:text-white">
+                  {isBn ? `CSV ফাইল থেকে ${titleLabel} আপলোড করুন` : `Import ${titleLabel}s from CSV`}
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isBn
+                    ? 'Excel বা Google Sheets থেকে সেভ করা .csv ফাইল আপলোড করে একসাথে একাধিক তালিকা যুক্ত করুন'
+                    : 'Upload a .csv file exported from Excel or Google Sheets to add multiple records at once'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCsvModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                <div className="space-y-1 text-xs">
+                  <div className="font-medium text-slate-900 dark:text-white">
+                    {isBn ? 'সমর্থিত কলামসমূহ:' : 'Supported Columns:'}
+                  </div>
+                  <div className="text-slate-600 dark:text-slate-400">
+                    {isBn
+                      ? 'নাম (আবশ্যক) · ধরন (CUSTOMER / SUPPLIER / BOTH) · ফোন · যোগাযোগকারী · ঠিকানা · ইমেইল · ট্যাক্স আইডি · ব্যালেন্সের ধরন (NONE / DUE / ADVANCE) · প্রারম্ভিক ব্যালেন্স · ক্রেডিট লিমিট'
+                      : 'Name (Required) · Type (CUSTOMER / SUPPLIER / BOTH) · Phone · Contact Person · Address · Email · Tax ID · Opening Balance Type (NONE / DUE / ADVANCE) · Opening Balance · Credit Limit'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadSamplePartiesCsv(mode, lang)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'নমুনা CSV ডাউনলোড' : 'Download Sample CSV'}</span>
+                </button>
+              </div>
+
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleCsvFileSelected(e.dataTransfer.files?.[0]);
+                }}
+                className="block border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-amber-500 dark:hover:border-amber-500 rounded-xl p-6 text-center cursor-pointer transition-colors bg-slate-50/50 dark:bg-slate-950/50"
+              >
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleCsvFileSelected(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <Upload className="w-7 h-7 text-amber-600 mx-auto mb-2" />
+                <div className="text-sm font-medium text-slate-900 dark:text-white">
+                  {csvFileName
+                    ? csvFileName
+                    : isBn
+                    ? 'CSV ফাইল বেছে নিতে ক্লিক করুন অথবা এখানে ড্রপ করুন'
+                    : 'Click to choose a .csv file or drag and drop here'}
+                </div>
+                <div className="text-xs text-slate-500 mt-1">
+                  {isBn
+                    ? 'UTF-8 CSV (কমা / সেমিকোলন), একবারে সর্বোচ্চ ৫০০ সারি'
+                    : 'UTF-8 CSV (comma or semicolon separated), up to 500 rows per upload'}
+                </div>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={csvSkipDuplicates}
+                  onChange={(e) => setCsvSkipDuplicates(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
+                />
+                <span>
+                  {isBn
+                    ? 'আগে থেকে ডাটাবেজে থাকা একই নাম ও ফোনের ডুপ্লিকেট সারি বাদ দিন'
+                    : 'Skip duplicate rows that match existing name and phone'}
+                </span>
+              </label>
+
+              {csvSummary && (
+                <div className="p-3.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 space-y-1.5 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isBn
+                        ? `ইমপোর্ট ফলাফল — যুক্ত হয়েছে: ${csvSummary.created_count}টি · ডুপ্লিকেট বাদ: ${csvSummary.skipped_count}টি · ত্রুটি: ${csvSummary.error_count}টি`
+                        : `Import Result — Created: ${csvSummary.created_count} · Skipped Duplicates: ${csvSummary.skipped_count} · Errors: ${csvSummary.error_count}`}
+                    </span>
+                  </div>
+                  {csvSummary.skipped_rows && csvSummary.skipped_rows.length > 0 && (
+                    <div className="text-slate-600 dark:text-slate-300">
+                      {isBn ? 'বাদ পড়া ডুপ্লিকেট: ' : 'Skipped: '}
+                      {csvSummary.skipped_rows
+                        .slice(0, 5)
+                        .map((s) => `${s.name} (#${s.rowNumber})`)
+                        .join(', ')}
+                      {csvSummary.skipped_rows.length > 5 ? ` +${csvSummary.skipped_rows.length - 5}` : ''}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {csvParsed && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="font-medium text-slate-900 dark:text-white">
+                      {isBn
+                        ? `প্রিভিউ: মোট ${csvParsed.rows.length} সারি · সঠিক: ${csvParsed.validCount}টি · ত্রুটিপূর্ণ: ${csvParsed.invalidCount}টি`
+                        : `Preview: ${csvParsed.rows.length} row(s) · Valid: ${csvParsed.validCount} · Invalid: ${csvParsed.invalidCount}`}
+                    </div>
+                    {csvParsed.rows.length > 25 && (
+                      <div className="text-slate-500">
+                        {isBn ? 'প্রথম ২৫টি সারি দেখানো হচ্ছে' : 'Showing first 25 rows'}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                          <th className="text-left px-3 py-2">#</th>
+                          <th className="text-left px-3 py-2">{t('party.name')}</th>
+                          <th className="text-left px-3 py-2">{t('party.role')}</th>
+                          <th className="text-left px-3 py-2">{t('party.phone')}</th>
+                          <th className="text-left px-3 py-2">{t('party.address')}</th>
+                          <th className="text-right px-3 py-2">{t('party.openingAmount')}</th>
+                          <th className="text-left px-3 py-2">{t('common.status')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {csvParsed.rows.slice(0, 25).map((r) => (
+                          <tr key={r.rowNumber} className={!r.valid ? 'bg-red-50/60 dark:bg-red-950/20' : ''}>
+                            <td className="px-3 py-2 font-mono text-slate-500">{r.rowNumber}</td>
+                            <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">
+                              {r.name || <span className="text-red-600">—</span>}
+                            </td>
+                            <td className="px-3 py-2 font-mono">{r.party_type}</td>
+                            <td className="px-3 py-2 font-mono">{r.phone || '—'}</td>
+                            <td className="px-3 py-2 max-w-[180px] truncate">{r.address || '—'}</td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                              {r.opening_balance > 0
+                                ? `৳${r.opening_balance.toLocaleString('en-IN')} (${r.opening_balance_type})`
+                                : '৳0'}
+                            </td>
+                            <td className="px-3 py-2">
+                              {r.valid ? (
+                                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                  {isBn ? 'প্রস্তুত' : 'Ready'}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-medium">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{r.error}</span>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/60 dark:bg-slate-950/60">
+              <button
+                type="button"
+                onClick={() => setCsvModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium"
+              >
+                {csvSummary ? t('common.close') : t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={csvImporting || !csvParsed || csvParsed.validCount === 0}
+                onClick={() => void handleSubmitCsvImport()}
+                className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-amber-600 text-white text-xs font-medium hover:opacity-95 disabled:opacity-50"
+              >
+                {csvImporting
+                  ? isBn
+                    ? 'আপলোড হচ্ছে...'
+                    : 'Importing...'
+                  : isBn
+                  ? `${Math.min(csvParsed?.validCount || 0, 500)}টি ${titleLabel} আপলোড করুন`
+                  : `Import ${Math.min(csvParsed?.validCount || 0, 500)} ${titleLabel}(s)`}
+              </button>
+            </div>
           </div>
         </div>
       )}

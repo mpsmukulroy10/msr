@@ -4,13 +4,20 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   ArrowUpRight,
+  Calendar,
+  Clock,
   Factory,
   History,
+  Landmark,
   Package,
+  Plus,
   RefreshCw,
   Scale,
+  ShoppingCart,
+  TrendingUp,
   Truck,
   Warehouse,
+  Wheat,
   Wifi,
   WifiOff,
   Wind,
@@ -64,6 +71,58 @@ const getBrowserNetworkType = (): string => {
   if (!conn) return '';
   const raw = conn.type && conn.type !== 'unknown' ? conn.type : conn.effectiveType || '';
   return raw ? raw.toUpperCase() : '';
+};
+
+const LiveDateTimeCard: React.FC<{ isBn: boolean }> = ({ isBn }) => {
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const locale = isBn ? 'bn-BD' : 'en-US';
+  const weekdayLabel = now.toLocaleDateString(locale, { weekday: 'long' });
+  const dateLabel = now.toLocaleDateString(isBn ? 'bn-BD' : 'en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const timeLabel = now.toLocaleTimeString(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+
+  return (
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-9 h-9 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+          <Calendar className="w-4 h-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+            <span>{weekdayLabel}</span>
+            <span className="text-slate-400" aria-hidden="true">·</span>
+            <span className="text-amber-700 dark:text-amber-400 truncate">{dateLabel}</span>
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {isBn ? 'আজকের তারিখ, বার ও লাইভ সময়' : 'Live Date, Weekday & Clock'}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0 text-right">
+        <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 hidden sm:block" />
+        <div className="font-mono font-bold text-sm sm:text-base tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+          {timeLabel}
+        </div>
+      </div>
+    </div>
+  );
 };
 
 const LiveInternetSpeedCard: React.FC<{ isBn: boolean }> = ({ isBn }) => {
@@ -335,7 +394,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   if (loading && !data) {
     return (
       <div className="space-y-4">
-        <LiveInternetSpeedCard isBn={isBn} />
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+          <div className="xl:col-span-5">
+            <LiveDateTimeCard isBn={isBn} />
+          </div>
+          <div className="xl:col-span-7">
+            <LiveInternetSpeedCard isBn={isBn} />
+          </div>
+        </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           {[1, 2, 3, 4].map((k) => (
             <div key={k} className="h-24 sm:h-28 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
@@ -348,9 +414,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   if (!data) {
     return (
       <div className="space-y-4">
-        <LiveInternetSpeedCard isBn={isBn} />
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+          <div className="xl:col-span-5">
+            <LiveDateTimeCard isBn={isBn} />
+          </div>
+          <div className="xl:col-span-7">
+            <LiveInternetSpeedCard isBn={isBn} />
+          </div>
+        </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-3">
-          <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
+          <AlertTriangle className="w-8 h-8 text-orange-600 mx-auto" />
           <h2 className="text-base font-display font-semibold text-slate-900 dark:text-white">
             {isBn ? 'ড্যাশবোর্ড ডেটা লোড করা যায়নি' : 'Unable to load dashboard data'}
           </h2>
@@ -361,7 +434,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <button
               type="button"
               onClick={onRetry}
-              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 dark:bg-amber-600 text-white text-xs font-medium hover:opacity-95"
+              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>{isBn ? 'পুনরায় লোড করুন' : 'Reload Dashboard'}</span>
@@ -416,16 +489,77 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const recent_batches = Array.isArray(data.recent_batches) ? data.recent_batches : [];
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Live Internet Speed Meter */}
-      <LiveInternetSpeedCard isBn={isBn} />
+    <div className="space-y-5 sm:space-y-6">
+      {/* Executive Quick Action & Status Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white">
+            {isBn ? 'মিল অপারেশন ওভারভিউ' : 'Mill Operations Overview'}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {hideFinancials
+              ? isBn
+                ? 'দৈনিক ধান গ্রহণ, মজুদ ও ওয়েব্রিজ তদারকি'
+                : 'Daily paddy intake, godown stock & weighbridge monitoring'
+              : isBn
+              ? 'ক্রয়, মজুদ, উৎপাদন, বিক্রয় ও আর্থিক অবস্থার সার্বক্ষণিক চিত্র'
+              : 'Live view of procurement, godown inventory, milling yield, and financials'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('procurement')}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{isBn ? 'ধান ক্রয় / গ্রহণ' : 'New Paddy Intake'}</span>
+          </button>
+          {!hideFinancials && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('production')}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Factory className="w-3.5 h-3.5 text-amber-600" />
+                <span>{isBn ? 'ক্রাশিং ও ড্রাইং' : 'Milling & Drying'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('sales')}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{isBn ? 'চাল বিক্রয়' : 'Rice Sales'}</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Live Date/Time & Internet Speed Strip */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+        <div className="xl:col-span-5">
+          <LiveDateTimeCard isBn={isBn} />
+        </div>
+        <div className="xl:col-span-7">
+          <LiveInternetSpeedCard isBn={isBn} />
+        </div>
+      </div>
 
       {/* Primary KPI Grid */}
       {hideFinancials ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
+              <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Wheat className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtKg(kpis.total_paddy_stock_kg)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500 font-mono">
@@ -433,9 +567,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.finishedRice')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.finishedRice')}</div>
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtKg(kpis.total_rice_stock_kg)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500 font-mono">
@@ -443,9 +582,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.byProducts')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.byProducts')}</div>
+              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <Warehouse className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtKg(kpis.total_byproduct_stock_kg)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500">
@@ -453,14 +597,19 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-              {isBn ? 'সক্রিয় গোডাউন ও ওজন অডিট' : 'Godowns & Weight Audit'}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {isBn ? 'সক্রিয় গোডাউন ও ওজন অডিট' : 'Godowns & Weight Audit'}
+              </div>
+              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+                <Scale className="w-4 h-4" />
+              </div>
             </div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {warehouse_utilization.length} {isBn ? 'টি' : ''}
             </div>
-            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-orange-700 dark:text-orange-400 font-medium">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>{safeNum(kpis.flagged_weight_discrepancies)} {t('dash.flaggedDiscrepancies')}</span>
             </div>
@@ -468,42 +617,62 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
+              <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Wheat className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtKg(kpis.total_paddy_stock_kg)}
             </div>
             <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-              {t('dash.finishedRice')}: <span className="font-mono text-slate-700 dark:text-slate-300">{fmtKg(kpis.total_rice_stock_kg)}</span>
+              {t('dash.finishedRice')}: <span className="font-mono font-medium text-slate-700 dark:text-slate-300">{fmtKg(kpis.total_rice_stock_kg)}</span>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.invValuation')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.invValuation')}</div>
+              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtCurrency(kpis.inventory_valuation)}
             </div>
             <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-              {t('dash.byProducts')}: <span className="font-mono text-slate-700 dark:text-slate-300">{fmtKg(kpis.total_byproduct_stock_kg)}</span>
+              {t('dash.byProducts')}: <span className="font-mono font-medium text-slate-700 dark:text-slate-300">{fmtKg(kpis.total_byproduct_stock_kg)}</span>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.totalSalesMargin')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.totalSalesMargin')}</div>
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <TrendingUp className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtCurrency(kpis.monthly_sales)}
             </div>
             <div className="mt-1.5 text-[11px] sm:text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-              {t('dash.grossProfit')}: <span className="font-mono">{fmtCurrency(kpis.monthly_gross_profit)}</span>
+              {t('dash.grossProfit')}: <span className="font-mono font-semibold">{fmtCurrency(kpis.monthly_gross_profit)}</span>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">{t('dash.cashBankBalance')}</div>
-            <div className="mt-1.5 text-lg sm:text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.cashBankBalance')}</div>
+              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+                <Landmark className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
               {fmtCurrency(kpis.cash_and_bank_balance)}
             </div>
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] sm:text-xs text-amber-700 dark:text-amber-400">
+            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] sm:text-xs text-orange-700 dark:text-orange-400 font-medium">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>{safeNum(kpis.flagged_weight_discrepancies)} {t('dash.flaggedDiscrepancies')}</span>
             </div>
@@ -555,7 +724,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     </div>
                     <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       <div
-                        className={`h-full rounded-full ${pct > 85 ? 'bg-amber-600' : 'bg-slate-900 dark:bg-amber-500'}`}
+                        className={`h-full rounded-full ${pct > 85 ? 'bg-orange-500' : 'bg-amber-600 dark:bg-amber-500'}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -750,7 +919,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     {isBn ? 'মোট শুখতি / ওজন ঘাটতি' : 'Total Volume Lost'}
                   </div>
-                  <div className="mt-1 text-base sm:text-lg font-display font-semibold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                  <div className="mt-1 text-base sm:text-lg font-display font-semibold font-mono tabular-nums text-orange-700 dark:text-orange-400">
                     −{fmtKg(ds.total_volume_lost_kg)}
                   </div>
                   <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500">
@@ -811,7 +980,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                       )}
                       {lostPipePct > 0 && (
                         <div
-                          className="h-full bg-amber-500 transition-all"
+                          className="h-full bg-orange-500 transition-all"
                           style={{ width: `${lostPipePct.toFixed(2)}%` }}
                           title={`${isBn ? 'মোট শুখতি' : 'Volume Lost'}: ${fmtKg(lostKg)}`}
                         />
@@ -841,7 +1010,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="inline-flex items-center gap-1.5 font-sans">
-                          <span className="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block" />
+                          <span className="w-2.5 h-2.5 rounded-sm bg-orange-500 inline-block" />
                           {isBn ? 'শুখতি / ঘাটতি' : 'Volume Lost'}
                         </span>
                         <span className="text-slate-900 dark:text-slate-200">{fmtKg(lostKg)}</span>
@@ -881,7 +1050,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                       {weighedInputKg > 0 && (
                         <>
                           <div className="h-full bg-emerald-600" style={{ width: `${yieldRatioPct.toFixed(1)}%` }} />
-                          <div className="h-full bg-amber-500" style={{ width: `${lossRatioPct.toFixed(1)}%` }} />
+                          <div className="h-full bg-orange-500" style={{ width: `${lossRatioPct.toFixed(1)}%` }} />
                         </>
                       )}
                     </div>
@@ -921,7 +1090,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                             </div>
                             <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                               <div
-                                className="h-full bg-slate-900 dark:bg-amber-500 rounded-full"
+                                className="h-full bg-amber-600 dark:bg-amber-500 rounded-full"
                                 style={{ width: `${Math.min(100, Math.max(0, m.efficiency_pct))}%` }}
                               />
                             </div>
@@ -975,7 +1144,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                                   {r.output_qty_kg > 0 ? `${r.efficiency_pct.toFixed(1)}%` : isBn ? 'পেন্ডিং' : 'Pending'}
                                 </div>
                                 {r.output_qty_kg > 0 && (
-                                  <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                                  <div className="text-[11px] text-orange-700 dark:text-orange-400">
                                     −{r.moisture_loss_kg.toLocaleString('en-IN')} kg
                                   </div>
                                 )}
@@ -1033,14 +1202,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                                     ? r.output_qty_kg.toLocaleString('en-IN')
                                     : `${r.output_bags}${isBn ? 'ব' : 'b'}`}
                                 </td>
-                                <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                                <td className="px-3 py-2 text-right font-mono tabular-nums text-orange-700 dark:text-orange-400">
                                   {r.output_qty_kg > 0 ? `−${r.moisture_loss_kg.toLocaleString('en-IN')}` : '—'}
                                 </td>
                                 <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
                                   {r.output_qty_kg > 0 ? (
                                     <span className="text-emerald-700 dark:text-emerald-400">{r.efficiency_pct.toFixed(1)}%</span>
                                   ) : (
-                                    <span className="font-sans text-[11px] text-amber-700 dark:text-amber-400">
+                                    <span className="font-sans text-[11px] text-orange-700 dark:text-orange-400">
                                       {isBn ? 'পেন্ডিং' : 'Pending'}
                                     </span>
                                   )}
@@ -1093,7 +1262,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                       {!hideFinancials && (
                         <div className="text-right font-mono font-semibold text-slate-900 dark:text-white">
                           {p.pricing_status === 'PENDING_RATE' ? (
-                            <span className="text-amber-700 dark:text-amber-400">{isBn ? 'দর বাকি' : 'Pending Rate'}</span>
+                            <span className="text-orange-700 dark:text-orange-400">{isBn ? 'দর বাকি' : 'Pending Rate'}</span>
                           ) : (
                             fmtCurrency(p.total_payable)
                           )}
@@ -1166,7 +1335,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                         {!hideFinancials && (
                           <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900 dark:text-white">
                             {p.pricing_status === 'PENDING_RATE' ? (
-                              <span className="text-amber-700 dark:text-amber-400 text-[11px] font-semibold">
+                              <span className="text-orange-700 dark:text-orange-400 text-[11px] font-semibold">
                                 {isBn ? 'দর বাকি' : 'Pending Rate'}
                               </span>
                             ) : (

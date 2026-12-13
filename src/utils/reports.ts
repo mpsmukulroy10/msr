@@ -10,15 +10,18 @@ import type {
   Account,
   AccountLedgerRow,
   CashbookReport,
+  DeliveryChallan,
   DirectPaddySale,
   FinancialStatements,
   InventoryLot,
   JournalEntry,
   PaddyPurchase,
   PaddyPurchaseReturn,
+  PaddySaleReturn,
   ProductionBatch,
   ProductionExpensePayment,
   SalesInvoice,
+  SalesReturn,
   SupplierBagLedgerEntry,
   SupplierBagSummary,
 } from '../types/erp';
@@ -4074,5 +4077,542 @@ export async function exportStockBatchQrLabelsPdf(params: {
 
   const fileTag = lots.length === 1 ? lots[0].lot_code : `Batch-${lots.length}-Tags`;
   return deliverPdfDocument(doc, `StockQR-${fileTag}-${lang}.pdf`, `Stock Batch QR Tags (${fileTag})`, params.mode ?? 'open');
+}
+
+// ---------------------------------------------------------------------------
+// 14. Sanitized Godown Delivery Challan PDF (ZERO Monetary Figures)
+// ---------------------------------------------------------------------------
+export function salesInvoiceToDeliveryChallan(inv: SalesInvoice): DeliveryChallan {
+  const items = (inv.items || []).map((l) => ({
+    warehouse_id: Number(l.warehouse_id),
+    warehouse_name: String(l.warehouse_name || `#${l.warehouse_id}`),
+    item_id: Number(l.item_id),
+    item_name: String(l.item_name || `#${l.item_id}`),
+    bag_count: Number(l.bag_count || 0),
+    pack_size_kg: Number(l.pack_size_kg || 0),
+    qty_kg: Number(l.qty_kg || 0),
+  }));
+  return {
+    source_type: 'SALES_INVOICE',
+    source_id: inv.id,
+    challan_no: inv.invoice_no,
+    ref_challan_no: '',
+    customer_name: inv.customer_name || String(inv.customer_id),
+    vehicle_no: inv.vehicle_no || '',
+    qr_code_uid: inv.qr_code_uid || '',
+    created_at: inv.created_at,
+    total_bags: items.reduce((s, x) => s + x.bag_count, 0),
+    total_qty_kg: Number(items.reduce((s, x) => s + x.qty_kg, 0).toFixed(3)),
+    items,
+  };
+}
+
+export function paddySaleToDeliveryChallan(sale: DirectPaddySale): DeliveryChallan {
+  const bags = Number(sale.bag_count || 0);
+  const qty = Number(sale.qty_kg || 0);
+  return {
+    source_type: 'PADDY_SALE',
+    source_id: sale.id,
+    challan_no: sale.sale_no,
+    ref_challan_no: sale.challan_no || '',
+    customer_name: sale.customer_name || String(sale.customer_id),
+    vehicle_no: sale.vehicle_no || '',
+    qr_code_uid: sale.qr_code_uid || '',
+    created_at: sale.created_at,
+    total_bags: bags,
+    total_qty_kg: Number(qty.toFixed(3)),
+    items: [
+      {
+        warehouse_id: Number(sale.warehouse_id),
+        warehouse_name: String(sale.warehouse_name || `#${sale.warehouse_id}`),
+        item_id: Number(sale.item_id),
+        item_name: String(sale.item_name || `#${sale.item_id}`),
+        bag_count: bags,
+        jute_bag_count: Number(sale.jute_bag_count || 0),
+        plastic_bag_count: Number(sale.plastic_bag_count || 0),
+        qty_kg: qty,
+      },
+    ],
+  };
+}
+
+export async function exportDeliveryChallanPdf(
+  challan: DeliveryChallan,
+  lang: AppLang = 'en',
+  mode: PdfDeliveryMode = 'open'
+) {
+  await ensurePdfFontsLoaded();
+  const isBn = lang === 'bn';
+  const fontStack = getPdfFontStack(lang);
+  const ptW = 595.28;
+  const ptH = 841.89;
+  const marginX = 36;
+  const contentW = ptW - marginX * 2;
+
+  const qrUrl = await generateQrDataUrl(
+    `SONAGRAIN|DELIVERY_CHALLAN|${challan.challan_no}|${challan.total_bags}B|${challan.total_qty_kg}KG`
+  ).catch(() => null);
+  const qrImg = qrUrl ? await loadImageElement(qrUrl) : null;
+
+  const { canvas, ctx } = createHiResPdfCanvas(ptW, ptH);
+
+  let y = drawCommercialLetterhead(
+    ctx,
+    ptW,
+    marginX,
+    {
+      lang,
+      accentColor: '#000000',
+      badgeText: isBn ? 'ডেলিভারি চালান — গোডাউন কপি (হিসাব-মুক্ত)' : 'DELIVERY CHALLAN — GODOWN COPY',
+      docNoLabel: isBn ? 'চালান নং' : 'CHALLAN NO',
+      docNo: challan.challan_no,
+      dateText: `${isBn ? 'তারিখ' : 'Date'}: ${formatDateTime(challan.created_at, lang)}`,
+      statusLabel: isBn ? 'গোডাউন ডিসপ্যাচ কপি' : 'GODOWN DISPATCH',
+      statusTone: 'ok',
+    },
+    qrImg
+  );
+
+  y = drawTwoColInfoCards(
+    ctx,
+    marginX,
+    y,
+    contentW,
+    {
+      title: isBn ? 'গ্রহণকারী ও চালান তথ্য' : 'Consignee & Challan Info',
+      rows: isBn
+        ? [
+            ['ক্রেতা / পার্টি', challan.customer_name || '-'],
+            ['চালান উৎস', challan.source_type === 'PADDY_SALE' ? 'সরাসরি ধান ডেলিভারি' : 'চাল / উপজাত ডেলিভারি'],
+            ['রেফারেন্স চালান', challan.ref_challan_no || '-'],
+          ]
+        : [
+            ['Party / Customer', challan.customer_name || '-'],
+            ['Dispatch Type', challan.source_type === 'PADDY_SALE' ? 'Direct Paddy Dispatch' : 'Rice & By-Product Dispatch'],
+            ['Ref Challan No', challan.ref_challan_no || '-'],
+          ],
+    },
+    {
+      title: isBn ? 'পরিবহন ও মোট পরিমাণ' : 'Transport & Total Quantity',
+      rows: isBn
+        ? [
+            ['গাড়ি / ট্রাক নং', challan.vehicle_no || 'উল্লেখ নেই'],
+            ['মোট বস্তা', `${Number(challan.total_bags || 0).toLocaleString('en-IN')} বস্তা`],
+            ['মোট পরিমাণ (ওজন)', `${Number(challan.total_qty_kg || 0).toLocaleString('en-IN')} কেজি`],
+          ]
+        : [
+            ['Vehicle No', challan.vehicle_no || 'N/A'],
+            ['Total Bags', `${Number(challan.total_bags || 0).toLocaleString('en-IN')} bags`],
+            ['Total Quantity', `${Number(challan.total_qty_kg || 0).toLocaleString('en-IN')} kg`],
+          ],
+    },
+    lang
+  );
+
+  const tableRows: (string | number)[][] = challan.items.map((it, idx) => {
+    const bags = Number(it.bag_count || 0);
+    const pack = Number(it.pack_size_kg || 0);
+    const jute = Number(it.jute_bag_count || 0);
+    const plastic = Number(it.plastic_bag_count || 0);
+    let bagStr = '-';
+    if (bags > 0) {
+      if (jute > 0 || plastic > 0) {
+        bagStr = isBn ? `${bags} বস্তা (চট:${jute}, প্লা:${plastic})` : `${bags} bags (J:${jute}, P:${plastic})`;
+      } else if (pack > 0) {
+        bagStr = isBn ? `${bags} বস্তা × ${pack} কেজি` : `${bags} bags × ${pack} kg`;
+      } else {
+        bagStr = isBn ? `${bags} বস্তা` : `${bags} bags`;
+      }
+    }
+    return [
+      idx + 1,
+      it.warehouse_name || '-',
+      it.item_name || '-',
+      bagStr,
+      `${Number(it.qty_kg || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${isBn ? 'কেজি' : 'kg'}`,
+    ];
+  });
+
+  tableRows.push([
+    '',
+    isBn ? 'সর্বমোট' : 'TOTAL',
+    isBn ? `${challan.items.length} টি পণ্য` : `${challan.items.length} item(s)`,
+    isBn ? `${Number(challan.total_bags || 0).toLocaleString('en-IN')} বস্তা` : `${Number(challan.total_bags || 0).toLocaleString('en-IN')} bags`,
+    `${Number(challan.total_qty_kg || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${isBn ? 'কেজি' : 'kg'}`,
+  ]);
+
+  y = drawCommercialTable(
+    ctx,
+    marginX,
+    y,
+    contentW,
+    isBn
+      ? [
+          { label: '#', widthPct: 7 },
+          { label: 'গুদামের নাম', widthPct: 26 },
+          { label: 'পণ্যের নাম', widthPct: 29 },
+          { label: 'বস্তা / প্যাক', widthPct: 20, align: 'right' },
+          { label: 'পরিমাণ (কেজি)', widthPct: 18, align: 'right' },
+        ]
+      : [
+          { label: '#', widthPct: 7 },
+          { label: 'Godown Name', widthPct: 26 },
+          { label: 'Product Name', widthPct: 29 },
+          { label: 'Bags / Pack', widthPct: 20, align: 'right' },
+          { label: 'Quantity (kg)', widthPct: 18, align: 'right' },
+        ],
+    tableRows,
+    '#E6E6E6',
+    lang
+  );
+
+  const noteH = 62;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(marginX, y, contentW, noteH);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(marginX, y, contentW, noteH);
+  ctx.fillStyle = '#000000';
+  ctx.font = `700 9.5px ${fontStack}`;
+  ctx.fillText(
+    isBn ? 'গোডাউন ম্যান ও গেট পাস নির্দেশনা (মূল্য-মুক্ত কপি)' : 'GODOWN KEEPER & GATE PASS NOTE (NON-FINANCIAL COPY)',
+    marginX + 12,
+    y + 20
+  );
+  ctx.fillStyle = '#1F2937';
+  ctx.font = `400 9.5px ${fontStack}`;
+  const noteText = isBn
+    ? 'এই ডেলিভারি চালান শুধুমাত্র গোডাউন থেকে মালামাল লোডিং, বস্তা গণনা ও গেট পাস যাচাইয়ের জন্য। এতে কোনো দর বা টাকার হিসাব নেই।'
+    : 'This Delivery Challan is issued strictly for Godown stock dispatch, bag verification, and gate pass clearance. No pricing or financial amounts are shown.';
+  wrapCellText(ctx, noteText, contentW - 24)
+    .slice(0, 2)
+    .forEach((ln, idx) => {
+      ctx.fillText(ln, marginX + 12, y + 38 + idx * 14);
+    });
+
+  drawSignatureFooter(
+    ctx,
+    ptW,
+    ptH,
+    marginX,
+    isBn
+      ? ['গোডাউন ম্যান (হস্তান্তরকারী)', 'ড্রাইভার / পরিবহন', 'ক্রেতা / গ্রহণকারীর স্বাক্ষর']
+      : ['Godown Man (Issued By)', 'Driver / Carrier', 'Receiver Signature'],
+    lang,
+    `${getCompanyBranding(lang).name} · ${isBn ? 'ডেলিভারি চালান (গোডাউন কপি)' : 'Delivery Challan (Godown Copy)'}`
+  );
+
+  return finalizeSingleCanvasPdf(canvas, `DeliveryChallan-${challan.challan_no}-${lang}.pdf`, challan.challan_no, mode);
+}
+
+// ---------------------------------------------------------------------------
+// 15. Rice & By-Product Sales Return Slip PDF
+// ---------------------------------------------------------------------------
+export async function exportSalesReturnSlipPdf(
+  ret: SalesReturn,
+  invoice: SalesInvoice,
+  lang: AppLang = 'en',
+  mode: PdfDeliveryMode = 'open'
+) {
+  await ensurePdfFontsLoaded();
+  const isBn = lang === 'bn';
+  const fontStack = getPdfFontStack(lang);
+  const ptW = 595.28;
+  const ptH = 841.89;
+  const marginX = 36;
+  const contentW = ptW - marginX * 2;
+
+  const qrUrl = await generateQrDataUrl(`SONAGRAIN|SALES_RETURN|${ret.return_no}|${invoice.invoice_no}|${ret.return_qty_kg}`).catch(() => null);
+  const qrImg = qrUrl ? await loadImageElement(qrUrl) : null;
+
+  const { canvas, ctx } = createHiResPdfCanvas(ptW, ptH);
+
+  let y = drawCommercialLetterhead(
+    ctx,
+    ptW,
+    marginX,
+    {
+      lang,
+      accentColor: '#000000',
+      badgeText: isBn ? 'চাল ও উপজাত বিক্রয় ফেরত রসিদ' : 'SALES RETURN & CREDIT NOTE',
+      docNoLabel: isBn ? 'ফেরত রসিদ নং' : 'RETURN SLIP NO',
+      docNo: ret.return_no,
+      dateText: `${isBn ? 'তারিখ' : 'Date'}: ${formatDateTime(ret.created_at, lang)}`,
+      statusLabel: ret.refund_mode,
+      statusTone: 'warn',
+    },
+    qrImg
+  );
+
+  y = drawTwoColInfoCards(
+    ctx,
+    marginX,
+    y,
+    contentW,
+    {
+      title: isBn ? 'কাস্টমার ও মূল চালান তথ্য' : 'Customer & Original Invoice',
+      rows: isBn
+        ? [
+            ['কাস্টমার', ret.customer_name || invoice.customer_name || '-'],
+            ['মূল চালান নং', invoice.invoice_no],
+            ['ফেরতের ধরন', ret.return_type === 'FINANCIAL_ADJUSTMENT' ? 'শুধু বিল সমন্বয়' : 'পণ্য স্টকে ফেরত'],
+            ['কারণ / নোট', ret.reason || 'বিক্রয় ফেরত সমন্বয়'],
+          ]
+        : [
+            ['Customer', ret.customer_name || invoice.customer_name || '-'],
+            ['Original Invoice', invoice.invoice_no],
+            ['Return Type', ret.return_type === 'FINANCIAL_ADJUSTMENT' ? 'Bill Adjustment Only' : 'Physical Stock Return'],
+            ['Reason', ret.reason || 'Sales Return Adjustment'],
+          ],
+    },
+    {
+      title: isBn ? 'আর্থিক ও ফেরত সমন্বয়' : 'Refund & Quantity Summary',
+      rows: isBn
+        ? [
+            ['সমন্বয় পদ্ধতি', ret.refund_mode === 'CASH_REFUND' ? 'নগদ / ব্যাংক ফেরত' : 'কাস্টমার বকেয়া সমন্বয়'],
+            ['অ্যাকাউন্ট', ret.account_name || 'কাস্টমার লেজার সমন্বয়'],
+            ['ফেরত বস্তা ও ওজন', `${ret.return_bags} বস্তা · ${Number(ret.return_qty_kg || 0).toLocaleString('en-IN')} কেজি`],
+            ['এন্ট্রিকারী', ret.created_by_name || 'অপারেটর'],
+          ]
+        : [
+            ['Refund Mode', ret.refund_mode === 'CASH_REFUND' ? 'Cash / Bank Refund' : 'Adjust Customer Receivable'],
+            ['Account', ret.account_name || 'Customer AR Adjustment'],
+            ['Returned Qty', `${ret.return_bags} bags · ${Number(ret.return_qty_kg || 0).toLocaleString('en-IN')} kg`],
+            ['Processed By', ret.created_by_name || 'Operator'],
+          ],
+    },
+    lang
+  );
+
+  const itemsList = Array.isArray(ret.items) ? ret.items : [];
+  const tableRows: (string | number)[][] =
+    itemsList.length > 0
+      ? itemsList.map((it, idx) => [
+          idx + 1,
+          it.item_name || `Item #${it.item_id}`,
+          it.warehouse_name || '-',
+          `${Number(it.return_bags || 0)} ${isBn ? 'বস্তা' : 'bags'} / ${Number(it.return_qty_kg || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg`,
+          `৳${Number(it.return_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        ])
+      : [
+          [
+            1,
+            isBn ? `বিল সমন্বয় (${invoice.invoice_no})` : `Invoice Adjustment (${invoice.invoice_no})`,
+            '-',
+            '0 kg',
+            `৳${Number(ret.return_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+          ],
+        ];
+
+  tableRows.push([
+    '',
+    isBn ? 'সর্বমোট ফেরত' : 'TOTAL RETURN',
+    '',
+    `${Number(ret.return_bags || 0)} ${isBn ? 'বস্তা' : 'bags'} / ${Number(ret.return_qty_kg || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg`,
+    `৳${Number(ret.return_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+  ]);
+
+  y = drawCommercialTable(
+    ctx,
+    marginX,
+    y,
+    contentW,
+    isBn
+      ? [
+          { label: '#', widthPct: 6 },
+          { label: 'ফেরত পণ্যের বিবরণ', widthPct: 30 },
+          { label: 'গুদাম', widthPct: 20 },
+          { label: 'ফেরত বস্তা ও ওজন', widthPct: 24, align: 'right' },
+          { label: 'ক্রেডিট মূল্য (৳)', widthPct: 20, align: 'right' },
+        ]
+      : [
+          { label: '#', widthPct: 6 },
+          { label: 'Returned Item', widthPct: 30 },
+          { label: 'Godown', widthPct: 20 },
+          { label: 'Returned Bags & kg', widthPct: 24, align: 'right' },
+          { label: 'Credit Value (৳)', widthPct: 20, align: 'right' },
+        ],
+    tableRows,
+    '#E6E6E6',
+    lang
+  );
+
+  const boxH = 74;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(marginX, y, contentW, boxH);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(marginX, y, contentW, boxH);
+  ctx.fillStyle = '#000000';
+  ctx.font = `700 9.5px ${fontStack}`;
+  ctx.fillText(isBn ? 'কথায় ফেরত / ক্রেডিট টাকার পরিমাণ' : 'RETURN CREDIT AMOUNT IN WORDS', marginX + 12, y + 20);
+  ctx.font = `700 10.5px ${fontStack}`;
+  wrapCellText(
+    ctx,
+    isBn ? numberToWordsBn(ret.return_amount) : numberToIndianWordsEn(ret.return_amount),
+    contentW - 24
+  )
+    .slice(0, 2)
+    .forEach((wl, idx) => {
+      ctx.fillText(wl, marginX + 12, y + 42 + idx * 14);
+    });
+
+  drawSignatureFooter(
+    ctx,
+    ptW,
+    ptH,
+    marginX,
+    isBn
+      ? ['গোডাউন / গ্রহণকারী', 'ক্রেতা / ড্রাইভারের স্বাক্ষর', 'অনুমোদিত স্বাক্ষর (মিল)']
+      : ['Godown / Store', 'Customer / Driver Signature', 'Authorized Signatory'],
+    lang,
+    `${getCompanyBranding(lang).name} · ${isBn ? 'বিক্রয় ফেরত স্লিপ' : 'Sales Return Credit Note'}`
+  );
+
+  return finalizeSingleCanvasPdf(canvas, `SalesReturn-${ret.return_no}-${lang}.pdf`, ret.return_no, mode);
+}
+
+// ---------------------------------------------------------------------------
+// 16. Direct Paddy Sale Return Slip PDF
+// ---------------------------------------------------------------------------
+export async function exportPaddySaleReturnSlipPdf(
+  ret: PaddySaleReturn,
+  sale: DirectPaddySale,
+  lang: AppLang = 'en',
+  mode: PdfDeliveryMode = 'open'
+) {
+  await ensurePdfFontsLoaded();
+  const isBn = lang === 'bn';
+  const fontStack = getPdfFontStack(lang);
+  const ptW = 595.28;
+  const ptH = 841.89;
+  const marginX = 36;
+  const contentW = ptW - marginX * 2;
+
+  const qrUrl = await generateQrDataUrl(`SONAGRAIN|PADDY_SALE_RETURN|${ret.return_no}|${sale.sale_no}|${ret.return_qty_kg}`).catch(() => null);
+  const qrImg = qrUrl ? await loadImageElement(qrUrl) : null;
+
+  const { canvas, ctx } = createHiResPdfCanvas(ptW, ptH);
+
+  let y = drawCommercialLetterhead(
+    ctx,
+    ptW,
+    marginX,
+    {
+      lang,
+      accentColor: '#000000',
+      badgeText: isBn ? 'সরাসরি ধান বিক্রয় ফেরত রসিদ' : 'DIRECT PADDY SALE RETURN SLIP',
+      docNoLabel: isBn ? 'ফেরত চালান নং' : 'RETURN SLIP NO',
+      docNo: ret.return_no,
+      dateText: `${isBn ? 'তারিখ' : 'Date'}: ${formatDateTime(ret.created_at, lang)}`,
+      statusLabel: ret.refund_mode,
+      statusTone: 'warn',
+    },
+    qrImg
+  );
+
+  y = drawTwoColInfoCards(
+    ctx,
+    marginX,
+    y,
+    contentW,
+    {
+      title: isBn ? 'কাস্টমার ও মূল ধান বিক্রয় তথ্য' : 'Customer & Original Paddy Sale',
+      rows: isBn
+        ? [
+            ['কাস্টমার', ret.customer_name || sale.customer_name || '-'],
+            ['মূল বিক্রয় নং', sale.sale_no],
+            ['ধানের জাত', ret.item_name || sale.item_name || '-'],
+            ['কারণ / নোট', ret.reason || 'ধান ফেরত / ওজন সমন্বয়'],
+          ]
+        : [
+            ['Customer', ret.customer_name || sale.customer_name || '-'],
+            ['Original Sale No', sale.sale_no],
+            ['Paddy Variety', ret.item_name || sale.item_name || '-'],
+            ['Return Reason', ret.reason || 'Paddy Return Adjustment'],
+          ],
+    },
+    {
+      title: isBn ? 'আর্থিক ও বস্তা সমন্বয়' : 'Refund & Bag Adjustment',
+      rows: isBn
+        ? [
+            ['সমন্বয় পদ্ধতি', ret.refund_mode === 'CASH_REFUND' ? 'নগদ / ব্যাংক ফেরত' : 'কাস্টমার বকেয়া সমন্বয়'],
+            ['অ্যাকাউন্ট', ret.account_name || 'কাস্টমার লেজার সমন্বয়'],
+            ['ফেরত বস্তা', `${ret.return_bags} বস্তা (চট: ${ret.return_jute_bags}, প্লাস্টিক: ${ret.return_plastic_bags})`],
+            ['এন্ট্রিকারী', ret.created_by_name || 'অপারেটর'],
+          ]
+        : [
+            ['Refund Mode', ret.refund_mode === 'CASH_REFUND' ? 'Cash / Bank Refund' : 'Adjust Customer Receivable'],
+            ['Account', ret.account_name || 'Customer AR Adjustment'],
+            ['Returned Bags', `${ret.return_bags} bags (Jute: ${ret.return_jute_bags}, Plastic: ${ret.return_plastic_bags})`],
+            ['Processed By', ret.created_by_name || 'Operator'],
+          ],
+    },
+    lang
+  );
+
+  y = drawCommercialTable(
+    ctx,
+    marginX,
+    y,
+    contentW,
+    isBn
+      ? [
+          { label: 'ফেরত ধানের বিবরণ', widthPct: 40 },
+          { label: 'ফেরত বস্তা', widthPct: 18, align: 'right' },
+          { label: 'ফেরত ওজন (কেজি)', widthPct: 20, align: 'right' },
+          { label: 'ফেরত মূল্য (৳)', widthPct: 22, align: 'right' },
+        ]
+      : [
+          { label: 'Returned Paddy Item', widthPct: 40 },
+          { label: 'Returned Bags', widthPct: 18, align: 'right' },
+          { label: 'Return Qty (kg)', widthPct: 20, align: 'right' },
+          { label: 'Credit Value (৳)', widthPct: 22, align: 'right' },
+        ],
+    [
+      [
+        `${ret.item_name || sale.item_name || 'Paddy'} (${sale.sale_no})`,
+        `${Number(ret.return_bags || 0)}`,
+        Number(ret.return_qty_kg || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }),
+        `৳${Number(ret.return_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+      ],
+    ],
+    '#E6E6E6',
+    lang
+  );
+
+  const boxH = 74;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(marginX, y, contentW, boxH);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(marginX, y, contentW, boxH);
+  ctx.fillStyle = '#000000';
+  ctx.font = `700 9.5px ${fontStack}`;
+  ctx.fillText(isBn ? 'কথায় ফেরত টাকার পরিমাণ' : 'RETURN AMOUNT IN WORDS', marginX + 12, y + 20);
+  ctx.font = `700 10.5px ${fontStack}`;
+  wrapCellText(
+    ctx,
+    isBn ? numberToWordsBn(ret.return_amount) : numberToIndianWordsEn(ret.return_amount),
+    contentW - 24
+  )
+    .slice(0, 2)
+    .forEach((wl, idx) => {
+      ctx.fillText(wl, marginX + 12, y + 42 + idx * 14);
+    });
+
+  drawSignatureFooter(
+    ctx,
+    ptW,
+    ptH,
+    marginX,
+    isBn
+      ? ['ওয়েব্রিজ / গোডাউন', 'কাস্টমার / ড্রাইভারের স্বাক্ষর', 'অনুমোদিত স্বাক্ষর (মিল)']
+      : ['Weighbridge / Godown', 'Customer / Driver Signature', 'Authorized Signatory'],
+    lang,
+    `${getCompanyBranding(lang).name} · ${isBn ? 'ধান বিক্রয় ফেরত স্লিপ' : 'Paddy Sale Return Slip'}`
+  );
+
+  return finalizeSingleCanvasPdf(canvas, `PaddySaleReturn-${ret.return_no}-${lang}.pdf`, ret.return_no, mode);
 }
 

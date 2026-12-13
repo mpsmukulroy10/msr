@@ -18,7 +18,13 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { I18nProvider } from './i18n/I18nContext.tsx';
+import { applyThemePalette, getStoredDarkMode, getStoredThemePalette } from './utils/themePalette';
 import './index.css';
+
+applyThemePalette(getStoredThemePalette());
+if (typeof document !== 'undefined' && getStoredDarkMode()) {
+  document.documentElement.classList.add('dark');
+}
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !Capacitor.isNativePlatform()) {
   registerSW({

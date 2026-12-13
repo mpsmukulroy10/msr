@@ -1250,7 +1250,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                           <div>{l.lot_code}</div>
                           <div className="flex flex-wrap gap-1 mt-0.5 font-sans">
                             {Boolean(l.weight_pending) && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                              <span className="px-1.5 py-0.5 rounded bg-orange-100 dark:bg-orange-900/50 text-orange-800 dark:text-orange-300 text-[10px] font-semibold">
                                 {isBn ? 'ওজন পেন্ডিং' : 'Weight Pending'}
                               </span>
                             )}
@@ -1282,7 +1282,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                           {l.weight_pending ? (
-                            <span className="font-sans text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                            <span className="font-sans text-[11px] font-medium text-orange-700 dark:text-orange-400">
                               {isBn ? 'ওজন অপেক্ষমাণ' : 'Pending'}
                             </span>
                           ) : (

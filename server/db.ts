@@ -122,8 +122,10 @@ const SERIAL_ID_TABLES = new Set([
   'stock_ledger',
   'paddy_purchases',
   'paddy_purchase_returns',
+  'paddy_purchase_documents',
   'stock_transfers',
   'paddy_sales',
+  'paddy_sale_returns',
   'paddy_drying_batches',
   'chatal_batches',
   'chatal_batch_inputs',
@@ -139,6 +141,7 @@ const SERIAL_ID_TABLES = new Set([
   'sales_invoices',
   'sales_invoice_items',
   'sales_invoice_lot_allocations',
+  'sales_returns',
   'weighbridge_logs',
   'journal_entries',
   'journal_lines',
@@ -547,6 +550,7 @@ export const db = {
 };
 
 const RESETTABLE_TABLES = new Set([
+  'sales_returns',
   'sales_invoice_lot_allocations',
   'stock_ledger',
   'production_outputs',
@@ -558,7 +562,9 @@ const RESETTABLE_TABLES = new Set([
   'paddy_drying_batches',
   'sales_invoice_items',
   'sales_invoices',
+  'paddy_purchase_documents',
   'paddy_purchase_returns',
+  'paddy_sale_returns',
   'paddy_sales',
   'stock_transfers',
   'supplier_bag_ledger',
@@ -864,6 +870,21 @@ const MYSQL_DDL_STATEMENTS: string[] = [
       FOREIGN KEY (created_by) REFERENCES employees(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+    `CREATE TABLE IF NOT EXISTS paddy_purchase_documents (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      purchase_id INT NOT NULL,
+      doc_type VARCHAR(40) NOT NULL DEFAULT 'SCALE_SLIP',
+      title VARCHAR(191) NOT NULL DEFAULT '',
+      file_name VARCHAR(191) NOT NULL DEFAULT '',
+      mime_type VARCHAR(80) NOT NULL,
+      file_size INT NOT NULL DEFAULT 0,
+      data_url LONGTEXT NOT NULL,
+      created_by INT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (purchase_id) REFERENCES paddy_purchases(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES employees(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
     `CREATE TABLE IF NOT EXISTS stock_transfers (
       id INT AUTO_INCREMENT PRIMARY KEY,
       client_uuid VARCHAR(64) NOT NULL UNIQUE,
@@ -916,6 +937,8 @@ const MYSQL_DDL_STATEMENTS: string[] = [
       settlement_rate DOUBLE NOT NULL DEFAULT 0,
       source_lot_id INT,
       extra_torn_bags INT NOT NULL DEFAULT 0,
+      returned_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      returned_amount DOUBLE NOT NULL DEFAULT 0,
       notes TEXT,
       qr_code_uid VARCHAR(64) NOT NULL UNIQUE,
       created_by INT NOT NULL,
@@ -923,6 +946,34 @@ const MYSQL_DDL_STATEMENTS: string[] = [
       FOREIGN KEY (customer_id) REFERENCES parties(id),
       FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
       FOREIGN KEY (item_id) REFERENCES items(id),
+      FOREIGN KEY (created_by) REFERENCES employees(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS paddy_sale_returns (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      client_uuid VARCHAR(64) NOT NULL UNIQUE,
+      return_no VARCHAR(64) NOT NULL UNIQUE,
+      sale_id INT NOT NULL,
+      customer_id INT NOT NULL,
+      item_id INT NOT NULL,
+      warehouse_id INT NOT NULL,
+      return_type VARCHAR(40) NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      return_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      return_bags INT NOT NULL DEFAULT 0,
+      return_jute_bags INT NOT NULL DEFAULT 0,
+      return_plastic_bags INT NOT NULL DEFAULT 0,
+      return_amount DOUBLE NOT NULL,
+      cogs_reversed DOUBLE NOT NULL DEFAULT 0,
+      refund_mode VARCHAR(40) NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INT,
+      reason TEXT,
+      created_by INT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (sale_id) REFERENCES paddy_sales(id),
+      FOREIGN KEY (customer_id) REFERENCES parties(id),
+      FOREIGN KEY (item_id) REFERENCES items(id),
+      FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id),
       FOREIGN KEY (created_by) REFERENCES employees(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -1215,6 +1266,8 @@ const MYSQL_DDL_STATEMENTS: string[] = [
       total_amount DOUBLE NOT NULL,
       total_cogs DOUBLE NOT NULL,
       paid_amount DOUBLE NOT NULL DEFAULT 0,
+      returned_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      returned_amount DOUBLE NOT NULL DEFAULT 0,
       payment_status VARCHAR(30) NOT NULL DEFAULT 'UNPAID',
       vehicle_no VARCHAR(80),
       qr_code_uid VARCHAR(64) NOT NULL UNIQUE,
@@ -1261,6 +1314,29 @@ const MYSQL_DDL_STATEMENTS: string[] = [
       FOREIGN KEY (lot_id) REFERENCES inventory_lots(id),
       FOREIGN KEY (batch_id) REFERENCES production_batches(id),
       FOREIGN KEY (item_id) REFERENCES items(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS sales_returns (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      client_uuid VARCHAR(64) NOT NULL UNIQUE,
+      return_no VARCHAR(64) NOT NULL UNIQUE,
+      invoice_id INT NOT NULL,
+      customer_id INT NOT NULL,
+      return_type VARCHAR(40) NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      total_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      total_bags INT NOT NULL DEFAULT 0,
+      return_amount DOUBLE NOT NULL,
+      cogs_reversed DOUBLE NOT NULL DEFAULT 0,
+      refund_mode VARCHAR(40) NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INT,
+      items_json LONGTEXT,
+      reason TEXT,
+      created_by INT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id),
+      FOREIGN KEY (customer_id) REFERENCES parties(id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id),
+      FOREIGN KEY (created_by) REFERENCES employees(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
     `CREATE TABLE IF NOT EXISTS weighbridge_logs (
@@ -1459,6 +1535,10 @@ async function initMysqlSchema(): Promise<void> {
   await ensureMysqlColumn('paddy_drying_batches', 'notes', 'TEXT');
   await ensureMysqlColumn('paddy_sales', 'source_lot_id', 'INT');
   await ensureMysqlColumn('paddy_sales', 'extra_torn_bags', 'INT NOT NULL DEFAULT 0');
+  await ensureMysqlColumn('paddy_sales', 'returned_qty_kg', 'DOUBLE NOT NULL DEFAULT 0');
+  await ensureMysqlColumn('paddy_sales', 'returned_amount', 'DOUBLE NOT NULL DEFAULT 0');
+  await ensureMysqlColumn('sales_invoices', 'returned_qty_kg', 'DOUBLE NOT NULL DEFAULT 0');
+  await ensureMysqlColumn('sales_invoices', 'returned_amount', 'DOUBLE NOT NULL DEFAULT 0');
   await ensureMysqlColumn('inventory_lots', 'chatal_batch_id', 'INT');
   await ensureMysqlColumn('production_batches', 'chatal_batch_id', 'INT');
   await ensureMysqlColumn('paddy_sales', 'chatal_batch_id', 'INT');
@@ -1491,6 +1571,10 @@ async function initPostgresSchema(): Promise<void> {
   await ensurePostgresColumn('paddy_drying_batches', 'notes', 'TEXT');
   await ensurePostgresColumn('paddy_sales', 'source_lot_id', 'INTEGER');
   await ensurePostgresColumn('paddy_sales', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0');
+  await ensurePostgresColumn('paddy_sales', 'returned_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
+  await ensurePostgresColumn('paddy_sales', 'returned_amount', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
+  await ensurePostgresColumn('sales_invoices', 'returned_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
+  await ensurePostgresColumn('sales_invoices', 'returned_amount', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
   await ensurePostgresColumn('inventory_lots', 'chatal_batch_id', 'INTEGER');
   await ensurePostgresColumn('production_batches', 'chatal_batch_id', 'INTEGER');
   await ensurePostgresColumn('paddy_sales', 'chatal_batch_id', 'INTEGER');
@@ -2344,6 +2428,19 @@ async function initSqliteSchema(): Promise<void> {
       created_by INTEGER REFERENCES employees(id),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS paddy_purchase_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_id INTEGER NOT NULL REFERENCES paddy_purchases(id) ON DELETE CASCADE,
+      doc_type TEXT NOT NULL DEFAULT 'SCALE_SLIP',
+      title TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL,
+      file_size INTEGER NOT NULL DEFAULT 0,
+      data_url TEXT NOT NULL,
+      created_by INTEGER REFERENCES employees(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   const ppCols = (await db.prepare('PRAGMA table_info(paddy_purchases)').all()) as Array<{ name: string }>;
@@ -2508,6 +2605,64 @@ async function initSqliteSchema(): Promise<void> {
   if (!psColNames2.has('chatal_batch_id')) {
     await db.exec('ALTER TABLE paddy_sales ADD COLUMN chatal_batch_id INTEGER');
   }
+  if (!psColNames2.has('returned_qty_kg')) {
+    await db.exec('ALTER TABLE paddy_sales ADD COLUMN returned_qty_kg REAL NOT NULL DEFAULT 0');
+  }
+  if (!psColNames2.has('returned_amount')) {
+    await db.exec('ALTER TABLE paddy_sales ADD COLUMN returned_amount REAL NOT NULL DEFAULT 0');
+  }
+
+  const siCols = (await db.prepare('PRAGMA table_info(sales_invoices)').all()) as Array<{ name: string }>;
+  const siColNames = new Set(siCols.map((c) => c.name));
+  if (!siColNames.has('returned_qty_kg')) {
+    await db.exec('ALTER TABLE sales_invoices ADD COLUMN returned_qty_kg REAL NOT NULL DEFAULT 0');
+  }
+  if (!siColNames.has('returned_amount')) {
+    await db.exec('ALTER TABLE sales_invoices ADD COLUMN returned_amount REAL NOT NULL DEFAULT 0');
+  }
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS sales_returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_uuid TEXT NOT NULL UNIQUE,
+      return_no TEXT NOT NULL UNIQUE,
+      invoice_id INTEGER NOT NULL REFERENCES sales_invoices(id),
+      customer_id INTEGER NOT NULL REFERENCES parties(id),
+      return_type TEXT NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      total_qty_kg REAL NOT NULL DEFAULT 0,
+      total_bags INTEGER NOT NULL DEFAULT 0,
+      return_amount REAL NOT NULL,
+      cogs_reversed REAL NOT NULL DEFAULT 0,
+      refund_mode TEXT NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INTEGER REFERENCES accounts(id),
+      items_json TEXT,
+      reason TEXT DEFAULT '',
+      created_by INTEGER REFERENCES employees(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS paddy_sale_returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_uuid TEXT NOT NULL UNIQUE,
+      return_no TEXT NOT NULL UNIQUE,
+      sale_id INTEGER NOT NULL REFERENCES paddy_sales(id),
+      customer_id INTEGER NOT NULL REFERENCES parties(id),
+      item_id INTEGER NOT NULL REFERENCES items(id),
+      warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+      return_type TEXT NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      return_qty_kg REAL NOT NULL DEFAULT 0,
+      return_bags INTEGER NOT NULL DEFAULT 0,
+      return_jute_bags INTEGER NOT NULL DEFAULT 0,
+      return_plastic_bags INTEGER NOT NULL DEFAULT 0,
+      return_amount REAL NOT NULL,
+      cogs_reversed REAL NOT NULL DEFAULT 0,
+      refund_mode TEXT NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INTEGER REFERENCES accounts(id),
+      reason TEXT DEFAULT '',
+      created_by INTEGER REFERENCES employees(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
 
   const lotCols4 = (await db.prepare('PRAGMA table_info(inventory_lots)').all()) as Array<{ name: string }>;
   const lotColNames4 = new Set(lotCols4.map((c) => c.name));
@@ -2835,6 +2990,7 @@ async function seedInitialData(): Promise<void> {
 export async function resetAndSeedDemoData(employeeId = 1, employeeName = 'Arjun Roy'): Promise<void> {
   const tx = db.transaction(async () => {
     const tablesToWipe = [
+      'sales_returns',
       'sales_invoice_lot_allocations',
       'stock_ledger',
       'production_outputs',
@@ -2846,7 +3002,9 @@ export async function resetAndSeedDemoData(employeeId = 1, employeeName = 'Arjun
       'paddy_drying_batches',
       'sales_invoice_items',
       'sales_invoices',
+      'paddy_purchase_documents',
       'paddy_purchase_returns',
+      'paddy_sale_returns',
       'paddy_sales',
       'stock_transfers',
       'supplier_bag_ledger',
