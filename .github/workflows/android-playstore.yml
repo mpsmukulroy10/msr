@@ -31,7 +31,9 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK (API 36)
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android SDK Platform 36 & Build Tools
         run: |
