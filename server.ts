@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import http from 'http';
 import jwt from 'jsonwebtoken';
@@ -245,6 +246,12 @@ function sanitizeQrPayloadForPhysical(obj: unknown): unknown {
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
+app.use(rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+}));
 
 // Automatically forward async route rejections to Express error middleware
 const wrapAsyncHandler = (fn: unknown) => {
