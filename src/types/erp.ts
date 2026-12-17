@@ -20,6 +20,7 @@ export interface CompanySettings {
   email: string;
   tax_id: string;
   logo_data_url?: string;
+  apk_download_url?: string;
   updated_at?: string;
 }
 

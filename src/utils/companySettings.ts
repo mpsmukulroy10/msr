@@ -16,6 +16,7 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   email: 'admin@gmail.com',
   tax_id: 'BIN: 001234567-0101',
   logo_data_url: '',
+  apk_download_url: '',
 };
 
 let activeSettings: CompanySettings | null = null;
@@ -43,6 +44,7 @@ export function setActiveCompanySettings(next: Partial<CompanySettings> | null |
     ...(next || {}),
     short_code: (next?.short_code || DEFAULT_COMPANY_SETTINGS.short_code).trim().slice(0, 4).toUpperCase() || 'SG',
     logo_data_url: typeof next?.logo_data_url === 'string' ? next.logo_data_url.trim() : '',
+    apk_download_url: typeof next?.apk_download_url === 'string' ? next.apk_download_url.trim() : '',
   };
   activeSettings = merged;
   if (typeof window !== 'undefined') {

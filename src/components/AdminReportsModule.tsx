@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, Calendar, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Trash2, Upload, Users, X } from 'lucide-react';
+import { Building2, Calendar, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Smartphone, Trash2, Upload, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiGet, apiMutate, getClientType, getStoredToken, resolveApiUrl } from '../services/api';
 import { cacheSet, clearOfflineStorage } from '../services/offlineDb';
@@ -74,6 +74,15 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
   const [dateTo, setDateTo] = useState('');
   const [companyForm, setCompanyForm] = useState<CompanySettings>(companySettings);
   const [savingCompany, setSavingCompany] = useState(false);
+  const [apkStatus, setApkStatus] = useState<{
+    available: boolean;
+    source: 'server_file' | 'external_url' | 'none';
+    download_url: string | null;
+    file_size_bytes: number | null;
+    updated_at: string | null;
+  } | null>(null);
+  const [uploadingApk, setUploadingApk] = useState(false);
+  const [removingApk, setRemovingApk] = useState(false);
 
   const canManageSms =
     currentUser.role_code === 'OWNER' ||
@@ -110,6 +119,23 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
       setSubTab(requestedSubTab);
     }
   }, [requestedSubTab]);
+
+  const loadApkStatus = async () => {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/public/apk-info'));
+      if (!res.ok) return;
+      const data = await res.json();
+      setApkStatus(data);
+    } catch {
+      // ignore fetch error
+    }
+  };
+
+  useEffect(() => {
+    if (subTab === 'company') {
+      void loadApkStatus();
+    }
+  }, [subTab]);
 
   const inDateRange = (rawDate: string | undefined | null) => {
     if (!dateFrom && !dateTo) return true;
@@ -725,6 +751,69 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
     } finally {
       setSavingCompany(false);
     }
+    void loadApkStatus();
+  };
+
+  const handleApkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      onNotify(isBn ? 'অনুগ্রহ করে একটি .apk ফাইল নির্বাচন করুন।' : 'Please select a valid .apk file.', 'err');
+      return;
+    }
+    if (file.size > 80 * 1024 * 1024) {
+      onNotify(isBn ? 'APK ফাইল ৮০ MB-এর কম হতে হবে।' : 'APK file must be smaller than 80 MB.', 'err');
+      return;
+    }
+
+    setUploadingApk(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const res = await fetch(resolveApiUrl('/api/v1/admin/upload-apk'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/vnd.android.package-archive',
+          Authorization: `Bearer ${getStoredToken() || ''}`,
+          'X-Client-Type': getClientType(),
+        },
+        body: buf,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'APK upload failed');
+      onNotify(
+        isBn
+          ? 'Android APK সফলভাবে আপলোড হয়েছে! এখন লগইন পেজ থেকে সবাই ডাউনলোড করতে পারবে।'
+          : 'Android APK uploaded! Users can now download it directly from the Login page.',
+        'ok'
+      );
+      await loadApkStatus();
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setUploadingApk(false);
+    }
+  };
+
+  const handleRemoveHostedApk = async () => {
+    setRemovingApk(true);
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/admin/upload-apk'), {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${getStoredToken() || ''}`,
+          'X-Client-Type': getClientType(),
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to remove APK');
+      onNotify(isBn ? 'সার্ভারে থাকা APK ফাইল মুছে ফেলা হয়েছে।' : 'Hosted APK file removed from server.', 'ok');
+      await loadApkStatus();
+    } catch (err) {
+      onNotify((err as Error).message, 'err');
+    } finally {
+      setRemovingApk(false);
+    }
   };
 
   return (
@@ -1078,6 +1167,26 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                {isBn
+                  ? 'Android APK এক্সটার্নাল ডাউনলোড লিংক (ঐচ্ছিক — GitHub Release / Google Drive / Play Store)'
+                  : 'Android APK External Download URL (Optional — GitHub Release / Drive / Play Store)'}
+              </label>
+              <input
+                type="url"
+                value={companyForm.apk_download_url || ''}
+                onChange={(e) => setCompanyForm({ ...companyForm, apk_download_url: e.target.value })}
+                placeholder="https://github.com/mpsmukulroy10/msr/releases/latest/download/Maya-Special-Rice.apk"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                {isBn
+                  ? 'ডান পাশের প্যানেল থেকে সরাসরি .apk ফাইল আপলোড করলে বা এখানে লিংক সেভ করলে লগইন পেজে APK ডাউনলোড বাটন সক্রিয় হবে।'
+                  : 'Upload an .apk file in the right panel or paste a direct download URL here to enable 1-click APK downloads on the Login screen.'}
+              </p>
+            </div>
+
             <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
               <div className="text-[11px] text-slate-500">
                 {currentUser.role_code === 'OWNER' || currentUser.role_code === 'MANAGER'
@@ -1156,6 +1265,99 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
                 <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-800 break-words">
                   {[companyForm.address_en, companyForm.phone, companyForm.tax_id].filter(Boolean).join(' | ')}
                 </div>
+              </div>
+            </div>
+
+            {/* Android APK Hosting & Login Page Download Control */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{isBn ? 'Android App (.apk) হোস্টিং' : 'Android App (.apk) Hosting'}</span>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                    apkStatus?.available
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                      : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                  }`}
+                >
+                  {apkStatus?.source === 'server_file'
+                    ? isBn
+                      ? 'সার্ভারে আপলোডকৃত'
+                      : 'Hosted on Server'
+                    : apkStatus?.source === 'external_url'
+                    ? isBn
+                      ? 'লিংক সক্রিয়'
+                      : 'URL Linked'
+                    : isBn
+                    ? 'আপলোড বাকি'
+                    : 'Not Uploaded'}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {isBn
+                  ? 'GitHub Actions বা Android Studio থেকে তৈরি Maya-Special-Rice.apk ফাইলটি এখানে আপলোড করলে লগইন পেজ থেকেই কর্মচারীরা সরাসরি ডাউনলোড করতে পারবে।'
+                  : 'Upload the compiled .apk build from GitHub Actions or Android Studio so staff can download it directly from the Login page.'}
+              </p>
+
+              {apkStatus?.source === 'server_file' && apkStatus.file_size_bytes && (
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <span>Maya-Special-Rice.apk</span>
+                  <span>{(apkStatus.file_size_bytes / (1024 * 1024)).toFixed(2)} MB</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {uploadingApk
+                      ? isBn
+                        ? 'আপলোড হচ্ছে...'
+                        : 'Uploading...'
+                      : apkStatus?.source === 'server_file'
+                      ? isBn
+                        ? 'নতুন .apk আপলোড'
+                        : 'Replace .apk'
+                      : isBn
+                      ? '.apk ফাইল আপলোড'
+                      : 'Upload .apk File'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".apk,application/vnd.android.package-archive"
+                    onChange={(e) => void handleApkFileUpload(e)}
+                    disabled={uploadingApk || (currentUser.role_code !== 'OWNER' && currentUser.role_code !== 'MANAGER')}
+                    className="hidden"
+                  />
+                </label>
+
+                {apkStatus?.available && apkStatus.download_url && (
+                  <a
+                    href={apkStatus.download_url.startsWith('/') ? resolveApiUrl(apkStatus.download_url) : apkStatus.download_url}
+                    download={apkStatus.source === 'server_file' ? 'Maya-Special-Rice.apk' : undefined}
+                    target={apkStatus.source === 'external_url' ? '_blank' : undefined}
+                    rel={apkStatus.source === 'external_url' ? 'noopener noreferrer' : undefined}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'ডাউনলোড টেস্ট' : 'Test Download'}</span>
+                  </a>
+                )}
+
+                {apkStatus?.source === 'server_file' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveHostedApk()}
+                    disabled={removingApk || (currentUser.role_code !== 'OWNER' && currentUser.role_code !== 'MANAGER')}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-red-200 dark:border-red-900/50 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'মুছুন' : 'Remove'}</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

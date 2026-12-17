@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, Eye, EyeOff, Lock, Mail, Server, User, UserPlus } from 'lucide-react';
+import { ArrowRight, Download, ExternalLink, Eye, EyeOff, Lock, Mail, Server, Smartphone, User, UserPlus, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   getApiBaseUrl,
   getClientType,
@@ -15,6 +16,24 @@ import { applyThemePalette, getStoredThemePalette, THEME_PALETTES, type ThemePal
 import { SETTLE_EASE } from './MotionPrimitives';
 import { PWAInstallButton } from './PWAControls';
 import type { CompanySettings, EmployeeUser } from '../types/erp';
+
+interface PublicApkInfo {
+  available: boolean;
+  source: 'server_file' | 'external_url' | 'none';
+  download_url: string | null;
+  file_name: string;
+  file_size_bytes: number | null;
+  updated_at: string | null;
+  package_id: string;
+  github_actions_url?: string;
+}
+
+function isSafeDownloadHref(url: string | null | undefined): url is string {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (/^\/downloads\/[a-zA-Z0-9._-]+$/.test(trimmed)) return true;
+  return /^https?:\/\//i.test(trimmed);
+}
 
 interface LoginViewProps {
   onLoginSuccess: (user: EmployeeUser) => void;
@@ -41,6 +60,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
   const [showServerBox, setShowServerBox] = useState(false);
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl());
   const [themePalette, setThemePalette] = useState<ThemePaletteId>(() => getStoredThemePalette());
+  const [apkInfo, setApkInfo] = useState<PublicApkInfo | null>(null);
+  const [showApkGuideModal, setShowApkGuideModal] = useState(false);
+  const { isInstallable: isPwaInstallable, isInstalled: isPwaInstalled, isIOS, install: installPwa } = usePWAInstall();
 
   const handleSelectTheme = (id: ThemePaletteId) => {
     const applied = applyThemePalette(id);
@@ -58,6 +80,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
         if (needed) {
           setAuthMode('setup');
         }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [serverUrl]);
+
+  useEffect(() => {
+    if (isNativeAndroid()) return;
+    let active = true;
+    fetch(resolveApiUrl('/api/v1/public/apk-info'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PublicApkInfo | null) => {
+        if (!active || !data) return;
+        setApkInfo(data);
       })
       .catch(() => undefined);
     return () => {
@@ -484,6 +521,54 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
               </button>
             </form>
 
+            {!isNativeAndroid() && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-[#111D35] text-amber-300 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {isBn ? 'অ্যান্ড্রয়েড মোবাইল অ্যাপ (.apk)' : 'Android Mobile App (.apk)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {apkInfo?.available && apkInfo.file_size_bytes
+                        ? `${(apkInfo.file_size_bytes / (1024 * 1024)).toFixed(1)} MB · Android APK`
+                        : apkInfo?.available
+                        ? isBn
+                          ? 'সরাসরি ফোনে ইনস্টলের জন্য প্রস্তুত'
+                          : 'Ready for direct Android install'
+                        : isBn
+                        ? 'ফোন থেকে দ্রুত ব্যবহার করতে ডাউনলোড করুন'
+                        : 'Download APK or install mobile app'}
+                    </div>
+                  </div>
+                </div>
+
+                {apkInfo?.available && isSafeDownloadHref(apkInfo.download_url) ? (
+                  <a
+                    href={apkInfo.download_url.startsWith('/') ? resolveApiUrl(apkInfo.download_url) : apkInfo.download_url}
+                    download={apkInfo.source === 'server_file' ? apkInfo.file_name || 'Maya-Special-Rice.apk' : undefined}
+                    target={apkInfo.source === 'external_url' ? '_blank' : undefined}
+                    rel={apkInfo.source === 'external_url' ? 'noopener noreferrer' : undefined}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isBn ? 'APK ডাউনলোড' : 'Download APK'}</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowApkGuideModal(true)}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg bg-[#111D35] hover:bg-slate-800 dark:bg-amber-600 dark:hover:bg-amber-700 text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isBn ? 'APK ডাউনলোড' : 'Download APK'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="pt-3.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 {isBn ? 'থিম কালার পরিবর্তন করুন' : 'Earth Palette'}
@@ -514,6 +599,107 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
           </div>
         </div>
       </motion.div>
+
+      {showApkGuideModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#120E0B]/60 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#FCF9F3] dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-[#111D35] text-amber-300 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
+                    {isBn ? 'Android APK ডাউনলোড ও ইনস্টল' : 'Download & Install Android App'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {apkInfo?.package_id || 'com.mayaspecialrice.erp'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowApkGuideModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-2 leading-relaxed">
+              <p className="font-semibold text-amber-900 dark:text-amber-300">
+                {isBn
+                  ? 'এখনো সার্ভারে .apk ফাইল আপলোড করা হয়নি'
+                  : 'No .apk file has been uploaded to this server yet'}
+              </p>
+              <p>
+                {isBn
+                  ? '১. GitHub Actions থেকে তৈরি maya-special-rice-debug-apk অথবা Android Studio থেকে তৈরি .apk ফাইল ডাউনলোড করুন।'
+                  : '1. Download the compiled .apk build from GitHub Actions or Android Studio.'}
+              </p>
+              <p>
+                {isBn
+                  ? '২. অ্যাডমিন হিসেবে লগইন করে অ্যাডমিন ও রিপোর্টস → কোম্পানির নাম ও ঠিকানা → "Android App (.apk) হোস্টিং" থেকে ফাইলটি আপলোড করুন বা ডাউনলোড লিংক দিন।'
+                  : '2. Sign in as Admin → Admin & Reports → Company & Address → upload the .apk file or save a download URL.'}
+              </p>
+              <p>
+                {isBn
+                  ? '৩. এরপর থেকেই এই লগইন পেজের "APK ডাউনলোড" বাটনে ক্লিক করে সরাসরি .apk ডাউনলোড করা যাবে।'
+                  : '3. Once uploaded, this Login page button will immediately download Maya-Special-Rice.apk.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {isPwaInstallable && !isPwaInstalled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void installPwa();
+                    setShowApkGuideModal(false);
+                  }}
+                  className="w-full min-h-[42px] flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{isBn ? 'এখনই ফোনে অ্যাপ ইনস্টল করুন (PWA)' : 'Install Mobile App Now (PWA)'}</span>
+                </button>
+              )}
+
+              {!isPwaInstallable && !isPwaInstalled && (
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                  {isIOS
+                    ? isBn
+                      ? 'টিপস: iPhone/Safari থেকে Share আইকনে ট্যাপ করে "Add to Home Screen" দিলে অ্যাপের মতোই ব্যবহার করা যাবে।'
+                      : 'Tip: On iOS Safari, tap Share → "Add to Home Screen" to install immediately.'
+                    : isBn
+                    ? 'টিপস: Chrome মেনু (⋮) → "Install app" বা "Add to Home screen" চাপলে .apk ছাড়াই সাথে সাথে মোবাইল অ্যাপ ইনস্টল হবে।'
+                    : 'Tip: In Chrome menu (⋮) → "Install app" or "Add to Home screen" to install immediately without waiting for an APK.'}
+                </div>
+              )}
+
+              {isSafeDownloadHref(apkInfo?.github_actions_url) && (
+                <a
+                  href={apkInfo?.github_actions_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'GitHub Actions থেকে APK বিল্ড দেখুন' : 'Open GitHub Actions APK Builds'}</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowApkGuideModal(false)}
+                className="w-full min-h-[40px] rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

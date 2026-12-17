@@ -326,6 +326,228 @@ app.get(['/privacy-policy', '/privacy-policy.html'], (_req, res) => {
   res.status(404).send('Privacy policy not found');
 });
 
+const ANDROID_PACKAGE_ID = 'com.mayaspecialrice.erp';
+const ANDROID_APK_FILENAME = 'Maya-Special-Rice.apk';
+const GITHUB_ACTIONS_APK_URL = 'https://github.com/mpsmukulroy10/msr/actions/workflows/android-playstore.yml';
+
+function getWritableApkPath(): string {
+  const dataDir = path.resolve(path.dirname(DB_PATH));
+  const resolved = path.resolve(dataDir, 'maya-special-rice.apk');
+  if (!resolved.startsWith(dataDir + path.sep)) {
+    throw new Error('Invalid APK storage path');
+  }
+  return resolved;
+}
+
+function findLocalApkFile(): { path: string; size: number; updatedAt: string } | null {
+  const candidates = [
+    getWritableApkPath(),
+    path.resolve(process.cwd(), 'public', 'downloads', 'maya-special-rice.apk'),
+    path.resolve(process.cwd(), 'dist', 'downloads', 'maya-special-rice.apk'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile() && stat.size > 1024) {
+          return {
+            path: candidate,
+            size: stat.size,
+            updatedAt: stat.mtime.toISOString(),
+          };
+        }
+      }
+    } catch {
+      // ignore unreadable candidate
+    }
+  }
+  return null;
+}
+
+function isSafeApkDownloadUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 1000) return false;
+  if (/^\/downloads\/[a-zA-Z0-9._-]+$/.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/v1/public/apk-info', async (_req, res) => {
+  const localApk = findLocalApkFile();
+  const company = (await db.prepare('SELECT apk_download_url, updated_at FROM company_settings WHERE id = 1').get()) as
+    | { apk_download_url?: string; updated_at?: string }
+    | undefined;
+  const externalUrl = String(company?.apk_download_url || '').trim();
+  const validExternal = Boolean(externalUrl && isSafeApkDownloadUrl(externalUrl));
+
+  if (localApk) {
+    res.json({
+      available: true,
+      source: 'server_file',
+      download_url: '/downloads/maya-special-rice.apk',
+      external_url: validExternal ? externalUrl : '',
+      file_name: ANDROID_APK_FILENAME,
+      file_size_bytes: localApk.size,
+      updated_at: localApk.updatedAt,
+      package_id: ANDROID_PACKAGE_ID,
+      github_actions_url: GITHUB_ACTIONS_APK_URL,
+    });
+    return;
+  }
+
+  if (validExternal) {
+    res.json({
+      available: true,
+      source: 'external_url',
+      download_url: externalUrl,
+      external_url: externalUrl,
+      file_name: ANDROID_APK_FILENAME,
+      file_size_bytes: null,
+      updated_at: company?.updated_at || null,
+      package_id: ANDROID_PACKAGE_ID,
+      github_actions_url: GITHUB_ACTIONS_APK_URL,
+    });
+    return;
+  }
+
+  res.json({
+    available: false,
+    source: 'none',
+    download_url: null,
+    external_url: '',
+    file_name: ANDROID_APK_FILENAME,
+    file_size_bytes: null,
+    updated_at: null,
+    package_id: ANDROID_PACKAGE_ID,
+    github_actions_url: GITHUB_ACTIONS_APK_URL,
+  });
+});
+
+app.get(['/downloads/maya-special-rice.apk', '/api/v1/public/download-apk'], async (_req, res) => {
+  const localApk = findLocalApkFile();
+  if (localApk) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${ANDROID_APK_FILENAME}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(localApk.path);
+    return;
+  }
+
+  const company = (await db.prepare('SELECT apk_download_url FROM company_settings WHERE id = 1').get()) as
+    | { apk_download_url?: string }
+    | undefined;
+  const externalUrl = String(company?.apk_download_url || '').trim();
+  if (externalUrl && isSafeApkDownloadUrl(externalUrl)) {
+    res.redirect(302, externalUrl);
+    return;
+  }
+
+  res.status(404).json({
+    error: 'Android APK file is not uploaded yet. Ask an administrator to upload Maya-Special-Rice.apk or set an APK download URL in Company Settings.',
+  });
+});
+
+app.post(
+  '/api/v1/admin/upload-apk',
+  authenticate,
+  express.raw({
+    type: ['application/vnd.android.package-archive', 'application/octet-stream', 'application/zip'],
+    limit: '80mb',
+  }),
+  async (req: AuthedRequest, res) => {
+    const roleCode = req.user?.role_code;
+    const canManage =
+      roleCode === 'OWNER' ||
+      roleCode === 'MANAGER' ||
+      (req.user?.permissions || []).includes('employees.manage');
+    if (!canManage) {
+      res.status(403).json({ error: 'Only Mill Owner or Manager can upload Android APK builds' });
+      return;
+    }
+
+    if (!Buffer.isBuffer(req.body) || req.body.length < 1024) {
+      res.status(400).json({ error: 'Invalid or empty APK file payload' });
+      return;
+    }
+
+    // Standard Android .apk files are ZIP archives starting with PK\x03\x04
+    const buf = req.body as Buffer;
+    const hasZipMagic = buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
+    if (!hasZipMagic) {
+      res.status(400).json({ error: 'Invalid .apk file signature. Please upload a compiled Android .apk package.' });
+      return;
+    }
+
+    const destPath = getWritableApkPath();
+    const dataDir = path.dirname(destPath);
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const tmpPath = path.resolve(dataDir, `maya-special-rice.apk.tmp-${Date.now()}`);
+    if (!tmpPath.startsWith(dataDir + path.sep)) {
+      res.status(500).json({ error: 'Invalid temporary file path' });
+      return;
+    }
+    fs.writeFileSync(tmpPath, buf);
+    fs.renameSync(tmpPath, destPath);
+    const stat = fs.statSync(destPath);
+
+    await writeAuditLog({
+      employeeId: req.user!.id,
+      employeeName: req.user!.full_name,
+      action: 'ANDROID_APK_UPLOADED',
+      entityType: 'SYSTEM',
+      entityId: 'maya-special-rice.apk',
+      afterObj: { file_size_bytes: stat.size },
+      ipAddress: req.ip,
+    });
+
+    res.json({
+      uploaded: true,
+      file_name: ANDROID_APK_FILENAME,
+      file_size_bytes: stat.size,
+      download_url: '/downloads/maya-special-rice.apk',
+      updated_at: stat.mtime.toISOString(),
+    });
+  }
+);
+
+app.delete('/api/v1/admin/upload-apk', authenticate, async (req: AuthedRequest, res) => {
+  const roleCode = req.user?.role_code;
+  const canManage =
+    roleCode === 'OWNER' ||
+    roleCode === 'MANAGER' ||
+    (req.user?.permissions || []).includes('employees.manage');
+  if (!canManage) {
+    res.status(403).json({ error: 'Only Mill Owner or Manager can remove uploaded Android APK builds' });
+    return;
+  }
+
+  const destPath = getWritableApkPath();
+  let removed = false;
+  if (fs.existsSync(destPath)) {
+    fs.unlinkSync(destPath);
+    removed = true;
+  }
+
+  await writeAuditLog({
+    employeeId: req.user!.id,
+    employeeName: req.user!.full_name,
+    action: 'ANDROID_APK_REMOVED',
+    entityType: 'SYSTEM',
+    entityId: 'maya-special-rice.apk',
+    afterObj: { removed },
+    ipAddress: req.ip,
+  });
+
+  res.json({ removed });
+});
+
 app.get('/api/v1/speed-probe', async (req, res) => {
   const reqBytes = Number(req.query.bytes ?? 131072);
   const byteLen = Number.isFinite(reqBytes) ? Math.max(0, Math.min(1048576, Math.round(reqBytes))) : 131072;
@@ -1020,6 +1242,7 @@ app.put('/api/v1/company-settings', authenticate, async (req: AuthedRequest, res
     email?: string;
     tax_id?: string;
     logo_data_url?: string;
+    apk_download_url?: string;
   };
 
   const nameEn = String(body.company_name_en || '').trim();
@@ -1036,6 +1259,13 @@ app.put('/api/v1/company-settings', authenticate, async (req: AuthedRequest, res
     if (!/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);(base64,|charset=utf-8,)/i.test(logoDataUrl)) {
       return res.status(400).json({ error: 'Invalid logo image format. Please upload PNG, JPG, WebP, GIF, or SVG.' });
     }
+  }
+
+  const apkDownloadUrl = typeof body.apk_download_url === 'string' ? body.apk_download_url.trim() : '';
+  if (apkDownloadUrl && !isSafeApkDownloadUrl(apkDownloadUrl)) {
+    return res.status(400).json({
+      error: 'Invalid APK download URL. Must start with https://, http://, or /downloads/',
+    });
   }
 
   const existing = await db.prepare('SELECT * FROM company_settings WHERE id = 1').get() as Record<string, unknown> | undefined;
@@ -1067,6 +1297,7 @@ app.put('/api/v1/company-settings', authenticate, async (req: AuthedRequest, res
            email = ?,
            tax_id = ?,
            logo_data_url = ?,
+           apk_download_url = ?,
            updated_at = datetime('now')
          WHERE id = 1`
       )
@@ -1081,13 +1312,14 @@ app.put('/api/v1/company-settings', authenticate, async (req: AuthedRequest, res
         String(body.phone || '').trim(),
         String(body.email || '').trim(),
         String(body.tax_id || '').trim(),
-        logoDataUrl
+        logoDataUrl,
+        apkDownloadUrl
       );
   } else {
     await db
       .prepare(
-        `INSERT INTO company_settings (id, company_name_en, company_name_bn, short_code, tagline_en, tagline_bn, address_en, address_bn, phone, email, tax_id, logo_data_url, updated_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+        `INSERT INTO company_settings (id, company_name_en, company_name_bn, short_code, tagline_en, tagline_bn, address_en, address_bn, phone, email, tax_id, logo_data_url, apk_download_url, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
       )
       .run(
         nameEn || nameBn,
@@ -1100,7 +1332,8 @@ app.put('/api/v1/company-settings', authenticate, async (req: AuthedRequest, res
         String(body.phone || '').trim(),
         String(body.email || '').trim(),
         String(body.tax_id || '').trim(),
-        logoDataUrl
+        logoDataUrl,
+        apkDownloadUrl
       );
   }
 

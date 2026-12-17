@@ -1467,6 +1467,7 @@ const MYSQL_DDL_STATEMENTS: string[] = [
       email VARCHAR(191) NOT NULL DEFAULT 'admin@gmail.com',
       tax_id VARCHAR(100) NOT NULL DEFAULT 'BIN: 001234567-0101',
       logo_data_url LONGTEXT,
+      apk_download_url VARCHAR(1000) NOT NULL DEFAULT '',
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -1523,6 +1524,7 @@ async function initMysqlSchema(): Promise<void> {
   await ensureMysqlColumn('paddy_purchases', 'paddy_condition', "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'");
   await ensureMysqlColumn('paddy_purchases', 'split_summary_json', 'LONGTEXT');
   await ensureMysqlColumn('company_settings', 'logo_data_url', 'LONGTEXT');
+  await ensureMysqlColumn('company_settings', 'apk_download_url', "VARCHAR(1000) NOT NULL DEFAULT ''");
   await ensureMysqlColumn('inventory_lots', 'weight_pending', 'TINYINT NOT NULL DEFAULT 0');
   await ensureMysqlColumn('inventory_lots', 'pending_cost_total', 'DOUBLE NOT NULL DEFAULT 0');
   await ensureMysqlColumn('inventory_lots', 'dispatched_qty_kg', 'DOUBLE NOT NULL DEFAULT 0');
@@ -1559,6 +1561,7 @@ async function initPostgresSchema(): Promise<void> {
   await ensurePostgresColumn('paddy_purchases', 'paddy_condition', "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'");
   await ensurePostgresColumn('paddy_purchases', 'split_summary_json', 'TEXT');
   await ensurePostgresColumn('company_settings', 'logo_data_url', 'TEXT');
+  await ensurePostgresColumn('company_settings', 'apk_download_url', "VARCHAR(1000) NOT NULL DEFAULT ''");
   await ensurePostgresColumn('inventory_lots', 'weight_pending', 'SMALLINT NOT NULL DEFAULT 0');
   await ensurePostgresColumn('inventory_lots', 'pending_cost_total', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
   await ensurePostgresColumn('inventory_lots', 'dispatched_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
@@ -2163,6 +2166,7 @@ async function initSqliteSchema(): Promise<void> {
       email TEXT NOT NULL DEFAULT 'admin@gmail.com',
       tax_id TEXT NOT NULL DEFAULT 'BIN: 001234567-0101',
       logo_data_url TEXT,
+      apk_download_url TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -2470,6 +2474,9 @@ async function initSqliteSchema(): Promise<void> {
   const csColNames = new Set(csCols.map((c) => c.name));
   if (!csColNames.has('logo_data_url')) {
     await db.exec('ALTER TABLE company_settings ADD COLUMN logo_data_url TEXT');
+  }
+  if (!csColNames.has('apk_download_url')) {
+    await db.exec("ALTER TABLE company_settings ADD COLUMN apk_download_url TEXT NOT NULL DEFAULT ''");
   }
 
   const pepCols = (await db.prepare('PRAGMA table_info(production_expense_payments)').all()) as Array<{ name: string }>;
