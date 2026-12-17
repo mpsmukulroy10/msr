@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Maya Special Rice</string>
     <string name="title_activity_main">Maya Special Rice</string>
-    <string name="package_name">com.sonagrain.erp</string>
-    <string name="custom_url_scheme">com.sonagrain.erp</string>
+    <string name="package_name">com.mayaspecialrice.erp</string>
+    <string name="custom_url_scheme">com.mayaspecialrice.erp</string>
 </resources>

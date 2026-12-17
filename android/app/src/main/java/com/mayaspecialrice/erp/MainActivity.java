@@ -1,4 +1,4 @@
-package com.sonagrain.erp;
+package com.mayaspecialrice.erp;
 
 import com.getcapacitor.BridgeActivity;
 

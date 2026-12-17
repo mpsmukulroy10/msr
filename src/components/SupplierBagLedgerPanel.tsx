@@ -505,13 +505,13 @@ export const SupplierBagLedgerPanel: React.FC<SupplierBagLedgerPanelProps> = ({
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             >
               <option value="ADVANCE_ISSUE">
-                {isBn ? 'অগ্রিম খালি বস্তা নিয়েছে (আমরা পাবো +)' : 'Advance Bags Issued (We Get +)'}
+                {isBn ? 'অগ্রিম খালি বস্তা নিয়েছে (আমরা পাবো +)' : 'Advance Bags Issued (We Get +)'}
               </option>
               <option value="EMPTY_PICKUP">
-                {isBn ? 'জমা বস্তা থেকে খালি বস্তা নিয়েছে' : 'Empty Bags Picked Up (Against Deposit)'}
+                {isBn ? 'জমা বস্তা থেকে খালি বস্তা নিয়েছে' : 'Empty Bags Picked Up (Against Deposit)'}
               </option>
               <option value="EMPTY_RETURN">
-                {isBn ? 'খালি বস্তা ফেরত / জমা দিয়েছে' : 'Empty Bags Returned / Deposited'}
+                {isBn ? 'খালি বস্তা ফেরত / জমা দিয়েছে' : 'Empty Bags Returned / Deposited'}
               </option>
             </select>
           </div>

@@ -14,7 +14,7 @@ const DEVICE_ID_KEY = 'sonagrain_device_id';
 const API_BASE_KEY = 'sonagrain_api_base_url';
 const DEFAULT_NATIVE_API_URL =
   import.meta.env.VITE_API_BASE_URL ||
-  'https://ais-pre-mo63cvfhkzdcjpxy7fomyh-548793849029.asia-east1.run.app';
+  'https://ais-pre-fl2v3tq4ucciyh3p7de5d6-548793849029.asia-east1.run.app';
 
 export function isNativeAndroid(): boolean {
   try {

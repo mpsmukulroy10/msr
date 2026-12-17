@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { resolveApiUrl } from '../services/api';
+import { KineticNumber, KineticReveal, SETTLE_EASE } from './MotionPrimitives';
 import type { DashboardSummary } from '../types/erp';
 
 interface DashboardModuleProps {
@@ -98,9 +100,9 @@ const LiveDateTimeCard: React.FC<{ isBn: boolean }> = ({ isBn }) => {
   });
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
-        <div className="w-9 h-9 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
           <Calendar className="w-4 h-4" />
         </div>
         <div className="min-w-0">
@@ -280,10 +282,10 @@ const LiveInternetSpeedCard: React.FC<{ isBn: boolean }> = ({ isBn }) => {
   })();
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
         <div
-          className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
+          className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
             sample.online
               ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400'
               : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400'
@@ -389,6 +391,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 }) => {
   const { t, lang } = useI18n();
   const isBn = lang === 'bn';
+  const prefersReduced = useReducedMotion();
   const fmtKg = (n: unknown) => `${safeNum(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })} ${t('common.kg')}`;
 
   if (loading && !data) {
@@ -402,10 +405,13 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <LiveInternetSpeedCard isBn={isBn} />
           </div>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          {[1, 2, 3, 4].map((k) => (
-            <div key={k} className="h-24 sm:h-28 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
-          ))}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-5 h-44 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {[1, 2, 3].map((k) => (
+              <div key={k} className="h-44 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -422,7 +428,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <LiveInternetSpeedCard isBn={isBn} />
           </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-3">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-3">
           <AlertTriangle className="w-8 h-8 text-orange-600 mx-auto" />
           <h2 className="text-base font-display font-semibold text-slate-900 dark:text-white">
             {isBn ? 'ড্যাশবোর্ড ডেটা লোড করা যায়নি' : 'Unable to load dashboard data'}
@@ -488,15 +494,37 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const recent_purchases = Array.isArray(data.recent_purchases) ? data.recent_purchases : [];
   const recent_batches = Array.isArray(data.recent_batches) ? data.recent_batches : [];
 
+  const paddyKg = safeNum(kpis.total_paddy_stock_kg);
+  const riceKg = safeNum(kpis.total_rice_stock_kg);
+  const byproductKg = safeNum(kpis.total_byproduct_stock_kg);
+  const totalPhysicalKg = paddyKg + riceKg + byproductKg;
+  const paddySharePct = totalPhysicalKg > 0 ? (paddyKg / totalPhysicalKg) * 100 : 0;
+  const riceSharePct = totalPhysicalKg > 0 ? (riceKg / totalPhysicalKg) * 100 : 0;
+  const byproductSharePct = totalPhysicalKg > 0 ? Math.max(0, 100 - paddySharePct - riceSharePct) : 0;
+
+  const monthlySales = safeNum(kpis.monthly_sales);
+  const monthlyProfit = safeNum(kpis.monthly_gross_profit);
+  const marginPct = monthlySales > 0 ? Math.min(100, Math.max(0, (monthlyProfit / monthlySales) * 100)) : 0;
+
+  const flaggedDiscrepancies = safeNum(kpis.flagged_weight_discrepancies);
+  const pendingDryingBatches = safeNum(drying_summary.pending_drying_batches);
+  const pendingRateCount = !hideFinancials ? recent_purchases.filter((p) => p.pricing_status === 'PENDING_RATE').length : 0;
+  const hasAttentionItems = flaggedDiscrepancies > 0 || pendingDryingBatches > 0 || pendingRateCount > 0;
+
+  const hasDryingActivity =
+    safeNum(drying_summary.total_drying_batches) > 0 ||
+    safeNum(drying_summary.total_raw_remaining_kg) > 0 ||
+    safeNum(drying_summary.total_raw_purchased_kg) > 0;
+
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Executive Quick Action & Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Executive Quick Action & Kinetic Heading Strip */}
+      <KineticReveal className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white">
+          <h2 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-white">
             {isBn ? 'মিল অপারেশন ওভারভিউ' : 'Mill Operations Overview'}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {hideFinancials
               ? isBn
                 ? 'দৈনিক ধান গ্রহণ, মজুদ ও ওয়েব্রিজ তদারকি'
@@ -511,7 +539,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('procurement')}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{isBn ? 'ধান ক্রয় / গ্রহণ' : 'New Paddy Intake'}</span>
@@ -521,7 +549,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('production')}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 <Factory className="w-3.5 h-3.5 text-amber-600" />
                 <span>{isBn ? 'ক্রাশিং ও ড্রাইং' : 'Milling & Drying'}</span>
@@ -529,7 +557,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('sales')}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 <ShoppingCart className="w-3.5 h-3.5 text-emerald-600" />
                 <span>{isBn ? 'চাল বিক্রয়' : 'Rice Sales'}</span>
@@ -537,155 +565,293 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </>
           )}
         </div>
-      </div>
+      </KineticReveal>
 
-      {/* Live Date/Time & Internet Speed Strip */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+      {/* Live Date/Time & Internet Speed Telemetry Strip */}
+      <KineticReveal delay={0.04} className="grid grid-cols-1 xl:grid-cols-12 gap-3">
         <div className="xl:col-span-5">
           <LiveDateTimeCard isBn={isBn} />
         </div>
         <div className="xl:col-span-7">
           <LiveInternetSpeedCard isBn={isBn} />
         </div>
-      </div>
+      </KineticReveal>
 
-      {/* Primary KPI Grid */}
+      {/* Data-Adaptive Operational Attention Strip (appears only when items need attention) */}
+      {hasAttentionItems && (
+        <KineticReveal
+          delay={0.06}
+          className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <span>
+              {isBn ? 'সক্রিয় মনোযোগের বিষয়:' : 'Operational Attention:'}{' '}
+              {[
+                flaggedDiscrepancies > 0
+                  ? `${flaggedDiscrepancies} ${isBn ? 'টি ওজন পার্থক্য' : 'weight discrepancy flag(s)'}`
+                  : null,
+                pendingDryingBatches > 0
+                  ? `${pendingDryingBatches} ${isBn ? 'টি ড্রাইং ওজন পেন্ডিং' : 'drying weigh-out pending'}`
+                  : null,
+                pendingRateCount > 0
+                  ? `${pendingRateCount} ${isBn ? 'টি দর নির্ধারণ বাকি' : 'paddy receipt(s) pending rate'}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(flaggedDiscrepancies > 0 || pendingRateCount > 0) && (
+              <button
+                type="button"
+                onClick={() => onNavigate('procurement')}
+                className="text-xs font-semibold text-amber-800 dark:text-amber-300 hover:underline inline-flex items-center gap-1"
+              >
+                <span>{isBn ? 'ক্রয় অডিট দেখুন' : 'Review Procurement'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {!hideFinancials && pendingDryingBatches > 0 && (
+              <button
+                type="button"
+                onClick={() => (onOpenDryingHistory ? onOpenDryingHistory() : onNavigate('production'))}
+                className="text-xs font-semibold text-amber-800 dark:text-amber-300 hover:underline inline-flex items-center gap-1"
+              >
+                <span>{isBn ? 'ড্রাইং ওজন দিন' : 'Weigh Out Drying'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </KineticReveal>
+      )}
+
+      {/* Asymmetric Data-Adaptive Focal Bento Grid */}
       {hideFinancials ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
-              <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                <Wheat className="w-4 h-4" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Focal Anchor: Physical Grain Stock Volume */}
+          <KineticReveal delay={0.08} className="lg:col-span-5">
+            <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-amber-800 dark:text-amber-400">
+                    {isBn ? 'মোট শারীরিক মজুদ (গুদামে)' : 'Total Physical Grain Stock'}
+                  </div>
+                  <div className="mt-2 text-3xl sm:text-4xl font-display font-bold font-mono text-slate-900 dark:text-white tracking-tight">
+                    <KineticNumber value={totalPhysicalKg} suffix={` ${t('common.kg')}`} />
+                  </div>
+                  <div className="mt-1 text-xs font-mono text-slate-500 dark:text-slate-400">
+                    {(totalPhysicalKg / 1000).toFixed(2)} MT · {warehouse_utilization.length}{' '}
+                    {isBn ? 'টি সক্রিয় গোডাউন' : 'active godowns'}
+                  </div>
+                </div>
+                <div className="w-11 h-11 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-900/50 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Wheat className="w-5 h-5" />
+                </div>
               </div>
-            </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtKg(kpis.total_paddy_stock_kg)}
-            </div>
-            <div className="mt-1.5 text-[11px] text-slate-500 font-mono">
-              {(safeNum(kpis.total_paddy_stock_kg) / 1000).toFixed(2)} MT
-            </div>
-          </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.finishedRice')}</div>
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <Package className="w-4 h-4" />
+              <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+                  {paddySharePct > 0 && (
+                    <div className="h-full bg-amber-600" style={{ width: `${paddySharePct.toFixed(1)}%` }} />
+                  )}
+                  {riceSharePct > 0 && (
+                    <div className="h-full bg-emerald-600" style={{ width: `${riceSharePct.toFixed(1)}%` }} />
+                  )}
+                  {byproductSharePct > 0 && (
+                    <div className="h-full bg-slate-400 dark:bg-slate-500" style={{ width: `${byproductSharePct.toFixed(1)}%` }} />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                  <span>
+                    {isBn ? 'ধান' : 'Paddy'} {paddySharePct.toFixed(0)}%
+                  </span>
+                  <span>
+                    {isBn ? 'চাল' : 'Rice'} {riceSharePct.toFixed(0)}%
+                  </span>
+                  <span>
+                    {isBn ? 'উপজাত' : 'By-prod'} {byproductSharePct.toFixed(0)}%
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtKg(kpis.total_rice_stock_kg)}
-            </div>
-            <div className="mt-1.5 text-[11px] text-slate-500 font-mono">
-              {(safeNum(kpis.total_rice_stock_kg) / 1000).toFixed(2)} MT
-            </div>
-          </div>
+          </KineticReveal>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.byProducts')}</div>
-              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                <Warehouse className="w-4 h-4" />
+          {/* Fluid 3-Metric Supporting Cluster */}
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <KineticReveal delay={0.12}>
+              <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Wheat className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-display font-bold font-mono text-slate-900 dark:text-white">
+                    <KineticNumber value={paddyKg} suffix={` ${t('common.kg')}`} />
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500 font-mono">{(paddyKg / 1000).toFixed(2)} MT</div>
+                </div>
               </div>
-            </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtKg(kpis.total_byproduct_stock_kg)}
-            </div>
-            <div className="mt-1.5 text-[11px] text-slate-500">
-              {isBn ? 'তুষ, কুঁড়া ও খুদ' : 'Husk, Bran & Broken'}
-            </div>
-          </div>
+            </KineticReveal>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {isBn ? 'সক্রিয় গোডাউন ও ওজন অডিট' : 'Godowns & Weight Audit'}
+            <KineticReveal delay={0.16}>
+              <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.finishedRice')}</div>
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-display font-bold font-mono text-slate-900 dark:text-white">
+                    <KineticNumber value={riceKg} suffix={` ${t('common.kg')}`} />
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500 font-mono">{(riceKg / 1000).toFixed(2)} MT</div>
+                </div>
               </div>
-              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                <Scale className="w-4 h-4" />
+            </KineticReveal>
+
+            <KineticReveal delay={0.2}>
+              <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.byProducts')}</div>
+                  <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+                    <Scale className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-display font-bold font-mono text-slate-900 dark:text-white">
+                    <KineticNumber value={byproductKg} suffix={` ${t('common.kg')}`} />
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    {isBn ? 'তুষ, কুঁড়া ও খুদ' : 'Husk, Bran & Broken'} · {flaggedDiscrepancies}{' '}
+                    {isBn ? 'টি অডিট ফ্ল্যাগ' : 'audit flags'}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {warehouse_utilization.length} {isBn ? 'টি' : ''}
-            </div>
-            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-orange-700 dark:text-orange-400 font-medium">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{safeNum(kpis.flagged_weight_discrepancies)} {t('dash.flaggedDiscrepancies')}</span>
-            </div>
+            </KineticReveal>
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
-              <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                <Wheat className="w-4 h-4" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Focal Anchor: Monthly Sales Velocity & Margin */}
+          <KineticReveal delay={0.08} className="lg:col-span-5">
+            <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-amber-800 dark:text-amber-400">
+                    {t('dash.totalSalesMargin')}
+                  </div>
+                  <div className="mt-2 text-3xl sm:text-4xl font-display font-bold font-mono text-slate-900 dark:text-white tracking-tight">
+                    <KineticNumber value={monthlySales} prefix="৳" />
+                  </div>
+                  <div className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium flex flex-wrap items-center gap-x-2">
+                    <span>
+                      {t('dash.grossProfit')}:{' '}
+                      <strong className="font-mono">{fmtCurrency(monthlyProfit)}</strong>
+                    </span>
+                    <span className="text-slate-400" aria-hidden="true">·</span>
+                    <span className="font-mono text-[11px]">{marginPct.toFixed(1)}% {isBn ? 'মার্জিন' : 'margin'}</span>
+                  </div>
+                </div>
+                <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
               </div>
-            </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtKg(kpis.total_paddy_stock_kg)}
-            </div>
-            <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-              {t('dash.finishedRice')}: <span className="font-mono font-medium text-slate-700 dark:text-slate-300">{fmtKg(kpis.total_rice_stock_kg)}</span>
-            </div>
-          </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.invValuation')}</div>
-              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                <Package className="w-4 h-4" />
+              <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>{isBn ? 'মাসিক ক্রয়' : 'Monthly Purchases'}</span>
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {fmtCurrency(kpis.monthly_purchases)}
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <motion.div
+                    initial={prefersReduced ? false : { width: 0 }}
+                    animate={{ width: `${Math.max(4, marginPct)}%` }}
+                    transition={{ duration: 0.55, delay: 0.2, ease: SETTLE_EASE }}
+                    className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500"
+                  />
+                </div>
               </div>
             </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtCurrency(kpis.inventory_valuation)}
-            </div>
-            <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-              {t('dash.byProducts')}: <span className="font-mono font-medium text-slate-700 dark:text-slate-300">{fmtKg(kpis.total_byproduct_stock_kg)}</span>
-            </div>
-          </div>
+          </KineticReveal>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.totalSalesMargin')}</div>
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <TrendingUp className="w-4 h-4" />
+          {/* Fluid 3-Metric Supporting Cluster */}
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <KineticReveal delay={0.12}>
+              <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.rawPaddyStock')}</div>
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Wheat className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-display font-bold font-mono text-slate-900 dark:text-white">
+                    <KineticNumber value={paddyKg} suffix={` ${t('common.kg')}`} />
+                  </div>
+                  <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                    {t('dash.finishedRice')}:{' '}
+                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{fmtKg(riceKg)}</span>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtCurrency(kpis.monthly_sales)}
-            </div>
-            <div className="mt-1.5 text-[11px] sm:text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-              {t('dash.grossProfit')}: <span className="font-mono font-semibold">{fmtCurrency(kpis.monthly_gross_profit)}</span>
-            </div>
-          </div>
+            </KineticReveal>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.cashBankBalance')}</div>
-              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                <Landmark className="w-4 h-4" />
+            <KineticReveal delay={0.16}>
+              <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.invValuation')}</div>
+                  <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-display font-bold font-mono text-slate-900 dark:text-white">
+                    <KineticNumber value={safeNum(kpis.inventory_valuation)} prefix="৳" />
+                  </div>
+                  <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                    {t('dash.byProducts')}:{' '}
+                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{fmtKg(byproductKg)}</span>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="mt-2.5 text-lg sm:text-2xl font-display font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-              {fmtCurrency(kpis.cash_and_bank_balance)}
-            </div>
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] sm:text-xs text-orange-700 dark:text-orange-400 font-medium">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{safeNum(kpis.flagged_weight_discrepancies)} {t('dash.flaggedDiscrepancies')}</span>
-            </div>
+            </KineticReveal>
+
+            <KineticReveal delay={0.2}>
+              <div className="h-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800/70 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('dash.cashBankBalance')}</div>
+                  <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+                    <Landmark className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-display font-bold font-mono text-slate-900 dark:text-white">
+                    <KineticNumber value={safeNum(kpis.cash_and_bank_balance)} prefix="৳" />
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] sm:text-xs text-orange-700 dark:text-orange-400 font-medium">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{flaggedDiscrepancies} {t('dash.flaggedDiscrepancies')}</span>
+                  </div>
+                </div>
+              </div>
+            </KineticReveal>
           </div>
         </div>
       )}
 
-      {/* Godown Utilization & Milling Performance (or Godown Keeper Quick Actions) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
+      {/* Adaptive Multi-Godown Capacity Mosaic & Milling Yield */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
-              <Warehouse className="w-4 h-4 text-slate-500" />
+              <Warehouse className="w-4 h-4 text-amber-700 dark:text-amber-400" />
               <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
                 {t('dash.multiGodown')}
               </h2>
@@ -699,44 +865,62 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </button>
           </div>
 
-          <div className="space-y-4">
-            {warehouse_utilization.length === 0 ? (
-              <div className="py-6 text-center text-xs text-slate-500">
-                {isBn ? 'কোনো সক্রিয় গুদাম নেই' : 'No active godowns found.'}
-              </div>
-            ) : (
-              warehouse_utilization.map((wh) => {
+          {warehouse_utilization.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-500">
+              {isBn ? 'কোনো সক্রিয় গুদাম নেই' : 'No active godowns found.'}
+            </div>
+          ) : (
+            <div className={warehouse_utilization.length >= 3 ? 'grid grid-cols-1 sm:grid-cols-2 gap-3.5' : 'space-y-4'}>
+              {warehouse_utilization.map((wh, idx) => {
                 const cap = safeNum(wh.capacity_kg);
                 const cur = safeNum(wh.current_stock_kg);
                 const pct = cap > 0 ? Math.min(100, (cur / cap) * 100) : 0;
                 return (
-                  <div key={wh.id} className="space-y-1.5">
+                  <div
+                    key={wh.id}
+                    className={
+                      warehouse_utilization.length >= 3
+                        ? 'rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5 space-y-2'
+                        : 'space-y-1.5'
+                    }
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                      <div>
-                        <span className="font-medium text-slate-900 dark:text-slate-100">{wh.name}</span>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{wh.name}</span>
                         <span className="text-slate-400 mx-1.5">·</span>
-                        <span className="font-mono text-slate-500">{wh.code}</span>
+                        <span className="font-mono text-[11px] text-slate-500">{wh.code}</span>
                       </div>
-                      <div className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                        {fmtKg(cur)} / {fmtKg(cap)}
-                        {!hideFinancials ? ` (${fmtCurrency(wh.valuation)})` : ''}
-                      </div>
+                      <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        {pct.toFixed(0)}%
+                      </span>
                     </div>
                     <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                      <div
+                      <motion.div
+                        initial={prefersReduced ? false : { width: 0 }}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ duration: 0.55, delay: 0.08 * idx, ease: SETTLE_EASE }}
                         className={`h-full rounded-full ${pct > 85 ? 'bg-orange-500' : 'bg-amber-600 dark:bg-amber-500'}`}
-                        style={{ width: `${pct}%` }}
                       />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span>
+                        {fmtKg(cur)} / {fmtKg(cap)}
+                      </span>
+                      {!hideFinancials && (
+                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                          {fmtCurrency(wh.valuation)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </div>
 
         {hideFinancials ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-4">
             <div>
               <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
                 {isBn ? 'গোডাউন কিপারের দ্রুত কাজ' : 'Godown Quick Actions'}
@@ -790,13 +974,18 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </div>
           </div>
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
             <div>
-              <div className="flex items-center gap-2 mb-4">
-                <Factory className="w-4 h-4 text-slate-500" />
-                <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
-                  {t('dash.millingPerf')}
-                </h2>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <Factory className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                  <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                    {t('dash.millingPerf')}
+                  </h2>
+                </div>
+                <span className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                  <KineticNumber value={safeNum(production_summary.avg_head_rice_yield_pct)} decimals={2} suffix="%" />
+                </span>
               </div>
 
               <dl className="space-y-3 text-xs sm:text-sm">
@@ -829,7 +1018,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
             <button
               onClick={() => onNavigate('production')}
-              className="mt-4 min-h-[44px] w-full py-2 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="mt-4 min-h-[44px] w-full py-2 px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               {t('dash.openCostSheets')}
             </button>
@@ -837,9 +1026,41 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         )}
       </div>
 
-      {/* Raw-to-Dried Paddy Conversion Progress Visualization & Summary */}
+      {/* Data-Adaptive Raw-to-Dried Paddy Conversion Section */}
       {(() => {
         const ds = drying_summary;
+
+        if (!hasDryingActivity) {
+          return (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-900/50 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Wind className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                    {isBn ? 'কাঁচা থেকে শুকনো ধান রূপান্তর পাইপলাইন' : 'Raw-to-Dried Paddy Conversion Pipeline'}
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isBn
+                      ? 'কোনো শুকানোর ব্যাচ রেকর্ড হলে এখানে দক্ষতা ও আর্দ্রতা বিশ্লেষণ স্বয়ংক্রিয়ভাবে প্রদর্শিত হবে'
+                      : 'Efficiency & moisture recovery charts expand here once drying batches or raw paddy stock exist'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => (onOpenDryingHistory ? onOpenDryingHistory() : onNavigate('production'))}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>{isBn ? 'ধান শুকানো খুলুন' : 'Open Paddy Drying'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        }
+
         const totalPipelineKg = Math.max(
           safeNum(ds.total_raw_input_kg) + safeNum(ds.total_raw_remaining_kg),
           safeNum(ds.total_raw_purchased_kg),
@@ -860,7 +1081,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         const lossRatioPct = weighedInputKg > 0 ? Math.max(0, 100 - yieldRatioPct) : 0;
 
         return (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
             <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Wind className="w-4 h-4 text-amber-600 shrink-0" />
@@ -878,7 +1099,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <button
                 type="button"
                 onClick={() => (onOpenDryingHistory ? onOpenDryingHistory() : onNavigate('production'))}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap"
               >
                 <History className="w-3.5 h-3.5" />
                 <span>{isBn ? 'শুকানোর ইতিহাস ও লগ' : 'Drying History & Logs'}</span>
@@ -889,12 +1110,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <div className="p-4 sm:p-5 space-y-5">
               {/* 4 Key Conversion Metrics */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     {isBn ? 'কাঁচা ইনপুট (শুকানোয় গেছে)' : 'Raw Paddy Input'}
                   </div>
                   <div className="mt-1 text-base sm:text-lg font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
-                    {fmtKg(ds.total_raw_input_kg)}
+                    <KineticNumber value={safeNum(ds.total_raw_input_kg)} suffix={` ${t('common.kg')}`} />
                   </div>
                   <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500">
                     {safeNum(ds.total_raw_input_bags).toLocaleString('en-IN')} {isBn ? 'বস্তা' : 'bags'} ·{' '}
@@ -902,12 +1123,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     {isBn ? 'শুকনো ধান প্রাপ্তি' : 'Dried Paddy Output'}
                   </div>
                   <div className="mt-1 text-base sm:text-lg font-display font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {fmtKg(ds.total_dried_output_kg)}
+                    <KineticNumber value={safeNum(ds.total_dried_output_kg)} suffix={` ${t('common.kg')}`} />
                   </div>
                   <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500">
                     {safeNum(ds.total_dried_output_bags).toLocaleString('en-IN')} {isBn ? 'বস্তা' : 'bags'} ·{' '}
@@ -915,12 +1136,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     {isBn ? 'মোট শুখতি / ওজন ঘাটতি' : 'Total Volume Lost'}
                   </div>
                   <div className="mt-1 text-base sm:text-lg font-display font-semibold font-mono tabular-nums text-orange-700 dark:text-orange-400">
-                    −{fmtKg(ds.total_volume_lost_kg)}
+                    −<KineticNumber value={safeNum(ds.total_volume_lost_kg)} suffix={` ${t('common.kg')}`} />
                   </div>
                   <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500">
                     {weighedInputKg > 0
@@ -933,7 +1154,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     {isBn ? 'শুকানোর দক্ষতা (দক্ষতা %)' : 'Drying Efficiency'}
                   </div>
@@ -1230,7 +1451,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
       {/* Recent Purchases (with 4-Weight Audit) & Recent Batches (hidden for Godown Keeper) */}
       <div className={`grid grid-cols-1 ${hideFinancials ? '' : 'lg:grid-cols-2'} gap-4 sm:gap-6`}>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
           <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Scale className="w-4 h-4 text-slate-500" />
@@ -1353,7 +1574,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         </div>
 
         {!hideFinancials && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
             <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
                 {t('dash.recentProduction')}
@@ -1435,4 +1656,3 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     </div>
   );
 };
-

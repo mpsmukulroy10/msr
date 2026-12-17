@@ -40,6 +40,9 @@ if (typeof document !== 'undefined' && document.fonts?.load) {
   void document.fonts.load('600 14px "Noto Serif Bengali"', bnSample);
   void document.fonts.load('700 16px "Noto Serif Bengali"', bnSample);
   void document.fonts.load('400 14px "Tiro Bangla"', bnSample);
+  void document.fonts.load('400 12px "Hind Siliguri"', bnSample);
+  void document.fonts.load('600 13px "Hind Siliguri"', bnSample);
+  void document.fonts.load('700 14px "Hind Siliguri"', bnSample);
   void document.fonts.load('400 12px "Noto Sans Bengali"', bnSample);
   void document.fonts.load('600 13px "Noto Sans Bengali"', bnSample);
   void document.fonts.load('700 14px "Noto Sans Bengali"', bnSample);
@@ -160,8 +163,8 @@ export function exportExcelWorkbook(
 }
 
 const PDF_CANVAS_SCALE = 4;
-const FONT_STACK_EN = '"Calibri", "Plus Jakarta Sans", "DM Sans", "Segoe UI", "SutonnyBanglaUnicode", "Noto Serif Bengali", "Tiro Bangla", "Noto Sans Bengali", system-ui, sans-serif';
-const FONT_STACK_BN = '"SutonnyBanglaUnicode", "Noto Serif Bengali", "Tiro Bangla", "Noto Sans Bengali", serif';
+const FONT_STACK_EN = '"Calibri", "Plus Jakarta Sans", "DM Sans", "Segoe UI", "Tiro Bangla", "Noto Serif Bengali", "Noto Sans Bengali", system-ui, sans-serif';
+const FONT_STACK_BN = '"Tiro Bangla", "Noto Serif Bengali", "Noto Sans Bengali", serif';
 
 function getPdfFontStack(lang: AppLang): string {
   return lang === 'bn' ? FONT_STACK_BN : FONT_STACK_EN;

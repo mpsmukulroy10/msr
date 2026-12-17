@@ -1,12 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="96" fill="#0F172A"/>
-  <rect x="44" y="44" width="424" height="424" rx="68" stroke="#334155" stroke-width="4"/>
-  <path d="M256 108C210 148 184 202 184 260C184 318 210 372 256 404C302 372 328 318 328 260C328 202 302 148 256 108Z" fill="#D97706"/>
-  <path d="M256 132V380" stroke="#0F172A" stroke-width="10" stroke-linecap="round"/>
-  <path d="M256 196L294 170" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>
-  <path d="M256 248L298 220" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>
-  <path d="M256 300L294 274" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>
-  <path d="M256 222L216 196" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>
-  <path d="M256 274L214 248" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>
-  <path d="M256 326L218 300" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="gold" x1="120" y1="100" x2="392" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="#111D35"/>
+  <path d="M256 108L376 228L256 348L136 228L256 108Z" stroke="url(#gold)" stroke-width="16" stroke-linejoin="round" fill="none" transform="translate(0 28)"/>
+  <path d="M256 184C224 214 210 250 214 288C218 318 234 342 252 356V190L256 184Z" fill="url(#gold)"/>
+  <path d="M262 384C268 320 296 254 366 176" stroke="url(#gold)" stroke-width="14" stroke-linecap="round"/>
+  <path d="M276 384C294 334 328 302 368 286" stroke="url(#gold)" stroke-width="11" stroke-linecap="round"/>
+  <ellipse cx="294" cy="240" rx="12" ry="24" transform="rotate(-12 294 240)" fill="url(#gold)"/>
+  <ellipse cx="322" cy="204" rx="11" ry="22" transform="rotate(8 322 204)" fill="url(#gold)"/>
+  <ellipse cx="352" cy="170" rx="10" ry="20" transform="rotate(24 352 170)" fill="url(#gold)"/>
+  <ellipse cx="328" cy="264" rx="12" ry="22" transform="rotate(42 328 264)" fill="url(#gold)"/>
+  <ellipse cx="354" cy="228" rx="11" ry="20" transform="rotate(48 354 228)" fill="url(#gold)"/>
 </svg>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Trash2, Upload, Users, X } from 'lucide-react';
+import { Building2, Calendar, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Trash2, Upload, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiGet, apiMutate, getClientType, getStoredToken, resolveApiUrl } from '../services/api';
 import { cacheSet, clearOfflineStorage } from '../services/offlineDb';
@@ -7,7 +7,6 @@ import { setActiveCompanySettings } from '../utils/companySettings';
 import type {
   Account,
   AuditLog,
-  CashbookReport,
   CompanySettings,
   DirectPaddySale,
   DryingBatch,
@@ -25,7 +24,6 @@ import type {
   StockTransfer,
 } from '../types/erp';
 import { exportAllReportsWorkbook, exportIndividualReport, type ReportDataset } from '../utils/allReports';
-import { exportCashbookPdf, exportExcelWorkbook } from '../utils/reports';
 
 export type AdminSubTab = 'reports' | 'company' | 'messaging' | 'employees' | 'audit' | 'backup';
 
@@ -72,6 +70,8 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
   const isBn = lang === 'bn';
 
   const [subTab, setSubTab] = useState<AdminSubTab>(requestedSubTab || 'reports');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [companyForm, setCompanyForm] = useState<CompanySettings>(companySettings);
   const [savingCompany, setSavingCompany] = useState(false);
 
@@ -110,8 +110,34 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
       setSubTab(requestedSubTab);
     }
   }, [requestedSubTab]);
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+
+  const inDateRange = (rawDate: string | undefined | null) => {
+    if (!dateFrom && !dateTo) return true;
+    const d = (rawDate || '').slice(0, 10);
+    if (!d) return true;
+    if (dateFrom && d < dateFrom) return false;
+    if (dateTo && d > dateTo) return false;
+    return true;
+  };
+
+  const reportDataset: ReportDataset = useMemo(
+    () => ({
+      customers: parties.filter((p) => p.party_type === 'CUSTOMER' || p.party_type === 'BOTH'),
+      suppliers: parties.filter((p) => p.party_type === 'SUPPLIER' || p.party_type === 'BOTH'),
+      payments: payments.filter((p) => inDateRange(p.created_at)),
+      purchases: purchases.filter((p) => inDateRange(p.created_at)),
+      invoices: invoices.filter((i) => inDateRange(i.created_at)),
+      paddySales: paddySales.filter((s) => inDateRange(s.created_at)),
+      lots,
+      batches: batches.filter((b) => inDateRange(b.started_at)),
+      dryingBatches: dryingBatches.filter((d) => inDateRange(d.created_at)),
+      stockLedger: stockLedger.filter((s) => inDateRange(s.created_at)),
+      transfers: transfers.filter((tr) => inDateRange(tr.created_at)),
+      accounts,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parties, payments, purchases, invoices, paddySales, lots, batches, dryingBatches, stockLedger, transfers, accounts, dateFrom, dateTo]
+  );
   const [clearConfirmScope, setClearConfirmScope] = useState<'TRANSACTIONS_ONLY' | 'ALL_DATA' | null>(null);
   const [clearingData, setClearingData] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -163,56 +189,6 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
     password: '',
   });
   const [savingEmpEdit, setSavingEmpEdit] = useState(false);
-
-  const inDateRange = (ts?: string) => {
-    if (!dateFrom && !dateTo) return true;
-    if (!ts) return true;
-    const d = ts.slice(0, 10);
-    if (dateFrom && d < dateFrom) return false;
-    if (dateTo && d > dateTo) return false;
-    return true;
-  };
-
-  const customers = useMemo(() => parties.filter((p) => p.party_type === 'CUSTOMER' || p.party_type === 'BOTH'), [parties]);
-  const suppliers = useMemo(() => parties.filter((p) => p.party_type === 'SUPPLIER' || p.party_type === 'BOTH'), [parties]);
-  const filteredPurchases = useMemo(() => purchases.filter((p) => inDateRange(p.created_at)), [purchases, dateFrom, dateTo]);
-  const filteredInvoices = useMemo(() => invoices.filter((i) => inDateRange(i.created_at)), [invoices, dateFrom, dateTo]);
-  const filteredPaddySales = useMemo(() => paddySales.filter((s) => inDateRange(s.created_at)), [paddySales, dateFrom, dateTo]);
-  const filteredPayments = useMemo(() => payments.filter((p) => inDateRange(p.created_at)), [payments, dateFrom, dateTo]);
-  const filteredBatches = useMemo(() => batches.filter((b) => inDateRange(b.started_at)), [batches, dateFrom, dateTo]);
-  const filteredDrying = useMemo(() => dryingBatches.filter((d) => inDateRange(d.created_at)), [dryingBatches, dateFrom, dateTo]);
-  const filteredLedger = useMemo(() => stockLedger.filter((l) => inDateRange(l.created_at)), [stockLedger, dateFrom, dateTo]);
-
-  const reportDataset: ReportDataset = useMemo(
-    () => ({
-      customers,
-      suppliers,
-      payments: filteredPayments,
-      purchases: filteredPurchases,
-      invoices: filteredInvoices,
-      paddySales: filteredPaddySales,
-      lots,
-      batches: filteredBatches,
-      dryingBatches: filteredDrying,
-      stockLedger: filteredLedger,
-      transfers,
-      accounts,
-    }),
-    [
-      customers,
-      suppliers,
-      filteredPayments,
-      filteredPurchases,
-      filteredInvoices,
-      filteredPaddySales,
-      lots,
-      filteredBatches,
-      filteredDrying,
-      filteredLedger,
-      transfers,
-      accounts,
-    ]
-  );
 
   const loadTabDetails = async (tab: 'employees' | 'audit' | 'backup' | 'messaging') => {
     setSubTab(tab);
@@ -751,152 +727,9 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
     }
   };
 
-  const handleExportCashbookReport = async (format: 'pdf' | 'excel', exportLang: 'en' | 'bn') => {
-    try {
-      const params = new URLSearchParams();
-      if (dateFrom) params.set('from', dateFrom);
-      if (dateTo) params.set('to', dateTo);
-      const qs = params.toString();
-      const report = await apiGet<CashbookReport>(
-        `/api/v1/accounting/cashbook${qs ? `?${qs}` : ''}`,
-        `cache_admin_cashbook_${dateFrom}_${dateTo}`
-      );
-      if (format === 'pdf') {
-        await exportCashbookPdf(report, exportLang);
-      } else {
-        const bn = exportLang === 'bn';
-        exportExcelWorkbook(
-          'Cashbook-Report',
-          [
-            {
-              name: bn ? 'ক্যাশবুক' : 'Cashbook',
-              rows: [
-                bn
-                  ? {
-                      তারিখ: report.from || '-',
-                      ভাউচার_নং: 'OPEN-BAL',
-                      অ্যাকাউন্ট: 'সকল ক্যাশ ও ব্যাংক',
-                      বিবরণ: 'প্রারম্ভিক জের (Opening Balance)',
-                      জমা_প্রাপ্তি: 0,
-                      খরচ_প্রদান: 0,
-                      জের: report.opening_balance,
-                    }
-                  : {
-                      Date: report.from || '-',
-                      VoucherNo: 'OPEN-BAL',
-                      Account: 'All Cash & Bank',
-                      Particulars: 'Opening Balance B/F',
-                      Receipt: 0,
-                      Payment: 0,
-                      Balance: report.opening_balance,
-                    },
-                ...report.entries.map((e) =>
-                  bn
-                    ? {
-                        তারিখ: e.entry_date,
-                        ভাউচার_নং: e.voucher_no,
-                        অ্যাকাউন্ট: `${e.account_code} ${e.account_name}`,
-                        বিবরণ: e.contra_head ? `${e.description} (${e.contra_head})` : e.description,
-                        জমা_প্রাপ্তি: e.receipt,
-                        খরচ_প্রদান: e.payment,
-                        জের: e.running_balance,
-                      }
-                    : {
-                        Date: e.entry_date,
-                        VoucherNo: e.voucher_no,
-                        Account: `${e.account_code} ${e.account_name}`,
-                        Particulars: e.contra_head ? `${e.description} (${e.contra_head})` : e.description,
-                        Receipt: e.receipt,
-                        Payment: e.payment,
-                        Balance: e.running_balance,
-                      }
-                ),
-              ],
-            },
-          ],
-          exportLang
-        );
-      }
-    } catch (err) {
-      onNotify((err as Error).message, 'err');
-    }
-  };
-
-  const reportConfigs: Array<{
-    num: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
-    title: string;
-    description: string;
-    countText: string;
-  }> = [
-    {
-      num: 1,
-      title: t('rep.r1Title'),
-      description: t('rep.r1Desc'),
-      countText: isBn ? `${customers.length} জন কাস্টমার` : `${customers.length} customer(s)`,
-    },
-    {
-      num: 2,
-      title: t('rep.r2Title'),
-      description: t('rep.r2Desc'),
-      countText: isBn ? `${suppliers.length} জন সাপ্লায়ার` : `${suppliers.length} supplier(s)`,
-    },
-    {
-      num: 3,
-      title: t('rep.r3Title'),
-      description: t('rep.r3Desc'),
-      countText: isBn ? `${filteredPayments.length} টি ভাউচার` : `${filteredPayments.length} voucher(s)`,
-    },
-    {
-      num: 4,
-      title: t('rep.r4Title'),
-      description: t('rep.r4Desc'),
-      countText: isBn ? `${filteredPurchases.length} টি রসিদ` : `${filteredPurchases.length} receipt(s)`,
-    },
-    {
-      num: 5,
-      title: t('rep.r5Title'),
-      description: t('rep.r5Desc'),
-      countText: isBn ? `${filteredInvoices.length} টি চালান` : `${filteredInvoices.length} invoice(s)`,
-    },
-    {
-      num: 6,
-      title: t('rep.r6Title'),
-      description: t('rep.r6Desc'),
-      countText: isBn ? `${filteredPaddySales.length} টি বিক্রয়` : `${filteredPaddySales.length} dispatch(es)`,
-    },
-    {
-      num: 7,
-      title: t('rep.r7Title'),
-      description: t('rep.r7Desc'),
-      countText: isBn ? `${lots.length} টি লট` : `${lots.length} lot(s)`,
-    },
-    {
-      num: 8,
-      title: t('rep.r8Title'),
-      description: t('rep.r8Desc'),
-      countText: isBn
-        ? `${filteredLedger.length} লেজার · ${transfers.length} স্থানান্তর`
-        : `${filteredLedger.length} ledger row(s) · ${transfers.length} transfer(s)`,
-    },
-    {
-      num: 9,
-      title: t('rep.r9Title'),
-      description: t('rep.r9Desc'),
-      countText: isBn
-        ? `${filteredBatches.length} মিলিং · ${filteredDrying.length} ড্রাইং`
-        : `${filteredBatches.length} milling · ${filteredDrying.length} drying`,
-    },
-    {
-      num: 10,
-      title: t('rep.r10Title'),
-      description: t('rep.r10Desc'),
-      countText: isBn ? `${accounts.length} টি অ্যাকাউন্ট` : `${accounts.length} ledger account(s)`,
-    },
-  ];
-
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
+      <div className="no-print flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
         <button
           onClick={() => setSubTab('reports')}
           className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
@@ -950,23 +783,26 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
       </div>
 
       {subTab === 'reports' && (
-        <div className="space-y-5">
-          {/* Date Filter & Dual-Language Master Export Bar */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <span className="font-semibold text-slate-900 dark:text-white">{t('rep.filterDate')}</span>
+        <div className="space-y-4">
+          {/* Date Range Filter & Master Excel Export Bar */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                <span>{t('rep.filterDate')}</span>
+              </span>
               <input
                 type="date"
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
               />
               <span className="text-slate-400">{t('rep.to')}</span>
               <input
                 type="date"
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
               />
               {(dateFrom || dateTo) && (
                 <button
@@ -974,7 +810,7 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
                     setDateFrom('');
                     setDateTo('');
                   }}
-                  className="text-amber-600 hover:underline font-medium"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   {t('rep.clearFilter')}
                 </button>
@@ -984,60 +820,66 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => exportAllReportsWorkbook(reportDataset, 'en')}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium"
               >
-                <Download className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>{t('rep.masterEn')}</span>
               </button>
               <button
                 onClick={() => exportAllReportsWorkbook(reportDataset, 'bn')}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-amber-600 text-white text-xs font-medium hover:opacity-95 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium"
               >
-                <Download className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>{t('rep.masterBn')}</span>
               </button>
             </div>
           </div>
 
-          {/* Complete 10-Report Grid with EN & বাংলা PDF + Excel Exports */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {reportConfigs.map((rc) => (
-              <ReportCard
-                key={rc.num}
-                title={rc.title}
-                description={rc.description}
-                countText={rc.countText}
-                pdfEnLabel={t('rep.pdfEn')}
-                pdfBnLabel={t('rep.pdfBn')}
-                excelEnLabel={t('rep.excelEn')}
-                excelBnLabel={t('rep.excelBn')}
-                onPdfEn={() => exportIndividualReport(rc.num, 'pdf', 'en', reportDataset)}
-                onPdfBn={() => exportIndividualReport(rc.num, 'pdf', 'bn', reportDataset)}
-                onExcelEn={() => exportIndividualReport(rc.num, 'excel', 'en', reportDataset)}
-                onExcelBn={() => exportIndividualReport(rc.num, 'excel', 'bn', reportDataset)}
-              />
+          {/* 10 Bilingual Business Reports */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {([1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const).map((id) => (
+              <div
+                key={id}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <h4 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                    {t(`rep.r${id}Title`)}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-1">{t(`rep.r${id}Desc`)}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    onClick={() => exportIndividualReport(id, 'pdf', 'en', reportDataset)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{t('rep.pdfEn')}</span>
+                  </button>
+                  <button
+                    onClick={() => exportIndividualReport(id, 'pdf', 'bn', reportDataset)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-amber-600" />
+                    <span>{t('rep.pdfBn')}</span>
+                  </button>
+                  <button
+                    onClick={() => exportIndividualReport(id, 'excel', 'en', reportDataset)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>{t('rep.excelEn')}</span>
+                  </button>
+                  <button
+                    onClick={() => exportIndividualReport(id, 'excel', 'bn', reportDataset)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>{t('rep.excelBn')}</span>
+                  </button>
+                </div>
+              </div>
             ))}
-            <ReportCard
-              title={isBn ? '১১. ক্যাশবুক ও ব্যাংক স্থিতি রিপোর্ট' : '11. Cashbook & Bank Register Report'}
-              description={
-                isBn
-                  ? 'প্রারম্ভিক জের, নগদ ও ব্যাংক জমা/খরচ এবং সমাপনী ব্যালেন্সের বিস্তারিত খাতা।'
-                  : 'Opening balance, daily cash/bank receipts, payments & running closing balance.'
-              }
-              countText={
-                isBn
-                  ? `${accounts.filter((a) => a.account_code.startsWith('10')).length} টি ক্যাশ/ব্যাংক অ্যাকাউন্ট`
-                  : `${accounts.filter((a) => a.account_code.startsWith('10')).length} cash/bank account(s)`
-              }
-              pdfEnLabel={t('rep.pdfEn')}
-              pdfBnLabel={t('rep.pdfBn')}
-              excelEnLabel={t('rep.excelEn')}
-              excelBnLabel={t('rep.excelBn')}
-              onPdfEn={() => void handleExportCashbookReport('pdf', 'en')}
-              onPdfBn={() => void handleExportCashbookReport('pdf', 'bn')}
-              onExcelEn={() => void handleExportCashbookReport('excel', 'en')}
-              onExcelBn={() => void handleExportCashbookReport('excel', 'bn')}
-            />
           </div>
         </div>
       )}
@@ -2540,63 +2382,3 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
     </div>
   );
 };
-
-const ReportCard: React.FC<{
-  title: string;
-  description: string;
-  countText: string;
-  pdfEnLabel: string;
-  pdfBnLabel: string;
-  excelEnLabel: string;
-  excelBnLabel: string;
-  onPdfEn: () => void;
-  onPdfBn: () => void;
-  onExcelEn: () => void;
-  onExcelBn: () => void;
-}> = ({
-  title,
-  description,
-  countText,
-  pdfEnLabel,
-  pdfBnLabel,
-  excelEnLabel,
-  excelBnLabel,
-  onPdfEn,
-  onPdfBn,
-  onExcelEn,
-  onExcelBn,
-}) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between space-y-4">
-    <div>
-      <div className="text-xs font-mono font-semibold text-amber-700 dark:text-amber-400 mb-1">{countText}</div>
-      <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-white">{title}</h3>
-      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">{description}</p>
-    </div>
-    <div className="grid grid-cols-2 gap-2">
-      <button
-        onClick={onPdfEn}
-        className="flex items-center justify-center gap-1 py-2 px-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-      >
-        <FileText className="w-3.5 h-3.5" /> {pdfEnLabel}
-      </button>
-      <button
-        onClick={onPdfBn}
-        className="flex items-center justify-center gap-1 py-2 px-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-      >
-        <FileText className="w-3.5 h-3.5" /> {pdfBnLabel}
-      </button>
-      <button
-        onClick={onExcelEn}
-        className="flex items-center justify-center gap-1 py-2 px-2 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium hover:opacity-95 whitespace-nowrap shrink-0"
-      >
-        <FileSpreadsheet className="w-3.5 h-3.5" /> {excelEnLabel}
-      </button>
-      <button
-        onClick={onExcelBn}
-        className="flex items-center justify-center gap-1 py-2 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium whitespace-nowrap shrink-0"
-      >
-        <FileSpreadsheet className="w-3.5 h-3.5" /> {excelBnLabel}
-      </button>
-    </div>
-  </div>
-);

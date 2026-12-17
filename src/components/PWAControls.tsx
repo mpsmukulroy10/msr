@@ -40,8 +40,8 @@ export const PWAInstallButton: React.FC = () => {
       </button>
 
       {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#120E0B]/55 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#FCF9F3] dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0">
@@ -127,7 +127,6 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ pendingCount
       className="no-print fixed bottom-20 lg:bottom-4 left-3 right-3 sm:right-auto sm:max-w-lg z-40 flex items-center justify-between sm:justify-start gap-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-2.5 text-xs font-medium shadow-lg border border-amber-500 transition-colors text-left"
     >
       <span className="flex items-center gap-2 min-w-0">
-        <span className="h-2 w-2 rounded-full bg-white animate-pulse shrink-0" />
         <WifiOff className="w-4 h-4 shrink-0" />
         <span className="leading-snug">
           {isBn
@@ -166,8 +165,8 @@ export const SyncQueueDrawer: React.FC<SyncQueueDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 h-full border-l border-slate-200 dark:border-slate-800 flex flex-col">
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#120E0B]/45 backdrop-blur-[2px]">
+      <div className="w-full max-w-md bg-[#FCF9F3] dark:bg-slate-900 h-full border-l border-slate-200 dark:border-slate-800 flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h3 className="text-base font-display font-semibold text-slate-900 dark:text-white">

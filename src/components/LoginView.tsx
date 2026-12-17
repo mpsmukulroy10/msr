@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, Eye, EyeOff, Lock, Mail, Server, User, UserPlus } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
@@ -11,6 +12,8 @@ import {
 } from '../services/api';
 import { getActiveCompanySettings } from '../utils/companySettings';
 import { applyThemePalette, getStoredThemePalette, THEME_PALETTES, type ThemePaletteId } from '../utils/themePalette';
+import { SETTLE_EASE } from './MotionPrimitives';
+import { PWAInstallButton } from './PWAControls';
 import type { CompanySettings, EmployeeUser } from '../types/erp';
 
 interface LoginViewProps {
@@ -21,6 +24,7 @@ interface LoginViewProps {
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company }) => {
   const { lang, setLang, t } = useI18n();
   const isBn = lang === 'bn';
+  const prefersReduced = useReducedMotion();
   const activeCompany = company || getActiveCompanySettings();
   const companyTitle = isBn ? activeCompany.company_name_bn : activeCompany.company_name_en;
   const companyAddress = isBn ? activeCompany.address_bn : activeCompany.address_en;
@@ -130,32 +134,38 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
 
   const pillars = isBn
     ? [
-        { num: '01.', title: 'মাল্টি-গোডাউন ও ৪-ওজন অডিট', desc: 'স্কেল, ছাঁট, আর্দ্রতা ও গোডাউন গ্রহণ মিলিয়ে স্বচ্ছ মজুদ নিয়ন্ত্রণ' },
-        { num: '02.', title: 'সিদ্ধ ও আতপ মিলিং কস্টিং', desc: 'ব্যাচভিত্তিক চাল, খুদ, তুষ ও কুঁড়ার নিখুঁত উৎপাদন হিসাব' },
-        { num: '03.', title: 'ডাবল-এন্ট্রি হিসাব ও লেজার', desc: 'কাস্টমার, সাপ্লায়ার বকেয়া, অগ্রিম, ক্যাশবুক ও লাভ-ক্ষতি রিপোর্ট' },
+        { num: '01', title: 'মাল্টি-গোডাউন ও ৪-ওজন অডিট', desc: 'স্কেল, ছাঁট, আর্দ্রতা ও গোডাউন গ্রহণ মিলিয়ে স্বচ্ছ মজুদ নিয়ন্ত্রণ' },
+        { num: '02', title: 'সিদ্ধ ও আতপ মিলিং কস্টিং', desc: 'ব্যাচভিত্তিক চাল, খুদ, তুষ ও কুঁড়ার নিখুঁত উৎপাদন হিসাব' },
+        { num: '03', title: 'ডাবল-এন্ট্রি হিসাব ও লেজার', desc: 'কাস্টমার, সাপ্লায়ার বকেয়া, অগ্রিম, ক্যাশবুক ও লাভ-ক্ষতি রিপোর্ট' },
       ]
     : [
-        { num: '01.', title: 'Multi-Godown & 4-Weight Audit', desc: 'Reconcile weighbridge, deduction, moisture, and godown intake seamlessly' },
-        { num: '02.', title: 'Siddho & Atap Milling Costing', desc: 'Batch-level yield recovery, by-products, and true unit cost per kg' },
-        { num: '03.', title: 'Double-Entry Accounts & Ledgers', desc: 'Customer and supplier dues, advances, cashbook, and financial statements' },
+        { num: '01', title: 'Multi-Godown & 4-Weight Audit', desc: 'Reconcile weighbridge, deduction, moisture, and godown intake seamlessly' },
+        { num: '02', title: 'Siddho & Atap Milling Costing', desc: 'Batch-level yield recovery, by-products, and true unit cost per kg' },
+        { num: '03', title: 'Double-Entry Accounts & Ledgers', desc: 'Customer and supplier dues, advances, cashbook, and financial statements' },
       ];
 
   return (
     <div className="min-h-screen bg-[var(--theme-canvas-light)] dark:bg-[var(--theme-canvas-dark)] flex flex-col justify-center items-center px-3.5 py-6 sm:px-6 sm:py-10">
-      <div className="w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-lg grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Showcase Panel */}
-        <div className="relative lg:col-span-5 bg-[var(--theme-hero-bg)] text-white p-7 sm:p-9 flex flex-col justify-between overflow-hidden">
-          {/* Subtle architectural grain motif */}
+      <motion.div
+        initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.42, ease: SETTLE_EASE }}
+        className="w-full max-w-5xl bg-[#FCF9F3] dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-[0_18px_50px_-18px_rgba(38,25,18,0.18)] grid grid-cols-1 lg:grid-cols-12"
+      >
+        {/* Left Tactile Millstone & Grain Showcase Panel */}
+        <div className="relative lg:col-span-5 bg-[var(--theme-hero-bg)] text-[#FAF6EF] p-7 sm:p-9 flex flex-col justify-between overflow-hidden">
+          {/* Hand-crafted architectural millstone & grain hull contour motif */}
           <svg
             aria-hidden="true"
-            className="pointer-events-none absolute -right-12 -bottom-12 w-72 h-72 text-amber-400/15"
-            viewBox="0 0 200 200"
+            className="pointer-events-none absolute -right-14 -bottom-14 w-80 h-80 text-amber-300/15"
+            viewBox="0 0 240 240"
             fill="none"
           >
-            <circle cx="100" cy="100" r="90" stroke="currentColor" strokeWidth="1.5" />
-            <circle cx="100" cy="100" r="64" stroke="currentColor" strokeWidth="1.2" />
-            <circle cx="100" cy="100" r="38" stroke="currentColor" strokeWidth="1.2" />
-            <path d="M100 10V190M10 100H190" stroke="currentColor" strokeWidth="1" />
+            <circle cx="120" cy="120" r="108" stroke="currentColor" strokeWidth="1.2" strokeDasharray="3 5" />
+            <circle cx="120" cy="120" r="82" stroke="currentColor" strokeWidth="1.2" />
+            <circle cx="120" cy="120" r="54" stroke="currentColor" strokeWidth="1" />
+            <circle cx="120" cy="120" r="24" stroke="currentColor" strokeWidth="1.2" />
+            <path d="M120 12V228M12 120H228M44 44L196 196M196 44L44 196" stroke="currentColor" strokeWidth="0.75" opacity="0.65" />
           </svg>
 
           <div className="relative space-y-6">
@@ -164,54 +174,62 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
                 <img
                   src={activeCompany.logo_data_url}
                   alt={companyTitle || 'Company Logo'}
-                  className="w-12 h-12 rounded-xl bg-white border border-white/20 object-contain p-1 shrink-0"
+                  className="w-12 h-12 rounded-xl bg-[#FAF6EF] border border-white/20 object-contain p-1 shrink-0"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-xl bg-amber-600 text-white border border-white/15 flex items-center justify-center font-display font-bold text-lg shrink-0 shadow-sm">
-                  {activeCompany.short_code || 'SG'}
-                </div>
+                <img
+                  src="/icon.svg"
+                  alt={companyTitle || 'Maya Special Rice'}
+                  className="w-12 h-12 rounded-xl border border-white/20 object-cover shrink-0 shadow-sm"
+                />
               )}
               <div className="min-w-0">
-                <div className="text-lg font-display font-bold tracking-tight text-white truncate">
+                <div className="text-lg font-display font-bold tracking-tight text-[#FAF6EF] truncate">
                   {companyTitle || t('app.brandFull')}
                 </div>
                 {companyAddress && (
-                  <div className="text-xs text-slate-300 truncate">{companyAddress}</div>
+                  <div className="text-xs text-[#CFC1AB] truncate">{companyAddress}</div>
                 )}
               </div>
             </div>
 
-            <div className="space-y-2.5 pt-2">
-              <h2 className="text-xl sm:text-2xl font-display font-semibold text-white leading-snug">
+            <div className="space-y-3 pt-2">
+              <h2 className="text-xl sm:text-2xl font-display font-semibold text-[#FAF6EF] leading-snug">
                 {isBn
                   ? 'আধুনিক রাইস মিল অপারেশন ও হিসাব ব্যবস্থাপনা'
                   : 'Precision Rice Mill Operations & Accounting'}
               </h2>
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-[#CFC1AB] leading-relaxed">
                 {t('app.subtitle')}
               </p>
             </div>
           </div>
 
           <div className="relative hidden lg:block space-y-4 pt-8 mt-8 border-t border-[var(--theme-hero-border)]">
-            {pillars.map((p) => (
-              <div key={p.num} className="space-y-0.5">
-                <div className="text-xs font-semibold text-amber-300">
-                  <span className="font-mono mr-1.5">{p.num}</span>
-                  <span className="text-white">{p.title}</span>
+            {pillars.map((p, idx) => (
+              <motion.div
+                key={p.num}
+                initial={prefersReduced ? false : { opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.34, delay: 0.1 + idx * 0.06, ease: SETTLE_EASE }}
+                className="space-y-0.5"
+              >
+                <div className="text-xs font-semibold flex items-baseline gap-2">
+                  <span className="font-mono text-[11px] text-amber-300">{p.num}</span>
+                  <span className="text-[#FAF6EF]">{p.title}</span>
                 </div>
-                <p className="text-[11px] text-slate-300 leading-relaxed pl-6">{p.desc}</p>
-              </div>
+                <p className="text-[11px] text-[#C4B5A0] leading-relaxed pl-6">{p.desc}</p>
+              </motion.div>
             ))}
           </div>
         </div>
 
-        {/* Right Sign-In Panel */}
+        {/* Right Tactile Paper Sign-In Panel */}
         <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-center">
           <div className="max-w-md w-full mx-auto space-y-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h1 className="text-xl font-display font-bold text-slate-900 dark:text-white">
+                <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-white">
                   {authMode === 'setup'
                     ? isBn
                       ? 'প্রথমবার অ্যাডমিন সেটআপ'
@@ -232,6 +250,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <PWAInstallButton />
                 {isNativeAndroid() && (
                   <button
                     type="button"
@@ -243,31 +262,45 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
                   </button>
                 )}
                 <div
-                  className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-0.5 shrink-0"
+                  className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-950 p-0.5 shrink-0"
                   role="group"
                   aria-label="Language"
                 >
                   <button
                     type="button"
                     onClick={() => setLang('en')}
-                    className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`relative min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       lang === 'en'
-                        ? 'bg-amber-600 text-white shadow-xs'
+                        ? 'text-white'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    EN
+                    {lang === 'en' && (
+                      <motion.span
+                        layoutId="loginLangThumb"
+                        transition={{ duration: 0.2, ease: SETTLE_EASE }}
+                        className="absolute inset-0 rounded-md bg-amber-600 shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">EN</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setLang('bn')}
-                    className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`relative min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       lang === 'bn'
-                        ? 'bg-amber-600 text-white shadow-xs'
+                        ? 'text-white'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    বাংলা
+                    {lang === 'bn' && (
+                      <motion.span
+                        layoutId="loginLangThumb"
+                        transition={{ duration: 0.2, ease: SETTLE_EASE }}
+                        className="absolute inset-0 rounded-md bg-amber-600 shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">বাংলা</span>
                   </button>
                 </div>
               </div>
@@ -432,7 +465,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm disabled:opacity-60 active:scale-[0.99]"
+                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm disabled:opacity-60"
               >
                 <span>
                   {loading
@@ -451,9 +484,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
               </button>
             </form>
 
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="pt-3.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {isBn ? 'থিম কালার পরিবর্তন করুন' : 'Color Theme'}
+                {isBn ? 'থিম কালার পরিবর্তন করুন' : 'Earth Palette'}
               </span>
               <div className="flex items-center gap-2" role="group" aria-label={isBn ? 'থিম কালার নির্বাচন' : 'Select theme color'}>
                 {THEME_PALETTES.map((p) => {
@@ -480,7 +513,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, company })
             </div>
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };

@@ -2211,20 +2211,24 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
       {/* TAB 4: Live Financial Statements (Trial Balance, Profit & Loss, Balance Sheet) */}
       {subTab === 'statements' && (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-display font-semibold">
-                {isBn ? 'সম্পূর্ণ আর্থিক বিবরণী (ট্রায়াল ব্যালেন্স, লাভ-ক্ষতি ও ব্যালেন্স শিট)' : 'Financial Statements (Trial Balance, Profit & Loss & Balance Sheet)'}
+                {isBn
+                  ? 'সম্পূর্ণ আর্থিক বিবরণী (ট্রায়াল ব্যালেন্স, লাভ-ক্ষতি ও ব্যালেন্স শিট)'
+                  : 'Financial Statements (Trial Balance, Profit & Loss & Balance Sheet)'}
               </h3>
-              <p className="text-xs text-slate-500">
-                {isBn ? 'ডাবল-এন্ট্রি জেনারেল লেজার থেকে সরাসরি লাইভ হিসাব' : 'Computed live from double-entry general ledger balances'}
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isBn
+                  ? 'ডাবল-এন্ট্রি জেনারেল লেজার থেকে সরাসরি লাইভ হিসাব।'
+                  : 'Computed live from double-entry general ledger balances.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
-                onClick={() => loadStatements()}
+                onClick={() => void loadStatements()}
                 disabled={loadingStatements}
-                className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingStatements ? 'animate-spin' : ''}`} />
                 <span>{isBn ? 'রিফ্রেশ' : 'Refresh'}</span>
@@ -2233,13 +2237,13 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
                 <>
                   <button
                     onClick={() => exportFinancialStatementsPdf(statements, 'en')}
-                    className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
                   >
                     <FileText className="w-3.5 h-3.5" /> {t('rep.pdfEn')}
                   </button>
                   <button
                     onClick={() => exportFinancialStatementsPdf(statements, 'bn')}
-                    className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
                   >
                     <FileText className="w-3.5 h-3.5" /> {t('rep.pdfBn')}
                   </button>
@@ -2326,9 +2330,9 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
                         lang
                       )
                     }
-                    className="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-slate-900 dark:bg-amber-600 text-white text-xs font-medium whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium"
                   >
-                    <FileSpreadsheet className="w-3.5 h-3.5" /> {t('common.excel')}
+                    <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
                   </button>
                 </>
               )}
@@ -2341,44 +2345,42 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
             </div>
           ) : statements ? (
             <>
-              {/* Summary Strip */}
+              {/* High-level Statement Summary KPIs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
                   <div className="text-xs text-slate-500">{isBn ? 'মোট বিক্রয় ও আয়' : 'Total Sales Revenue'}</div>
                   <div className="text-lg font-display font-bold font-mono tabular-nums mt-1 text-emerald-700 dark:text-emerald-400">
-                    ৳{statements.profit_and_loss.total_revenue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    ৳{statements.profit_and_loss.total_revenue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </div>
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
                   <div className="text-xs text-slate-500">{isBn ? 'মোট মুনাফা (Gross Profit)' : 'Gross Profit (After COGS)'}</div>
-                  <div className="text-lg font-display font-bold font-mono tabular-nums mt-1">
-                    ৳{statements.profit_and_loss.gross_profit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  <div className="text-lg font-display font-bold font-mono tabular-nums mt-1 text-sky-700 dark:text-sky-400">
+                    ৳{statements.profit_and_loss.gross_profit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </div>
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
                   <div className="text-xs text-slate-500">{isBn ? 'নিট লাভ / (ক্ষতি)' : 'Net Profit / (Loss)'}</div>
                   <div
                     className={`text-lg font-display font-bold font-mono tabular-nums mt-1 ${
-                      statements.profit_and_loss.net_profit >= 0
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-red-600 dark:text-red-400'
+                      statements.profit_and_loss.net_profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'
                     }`}
                   >
-                    ৳{statements.profit_and_loss.net_profit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    ৳{statements.profit_and_loss.net_profit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </div>
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-                  <div className="text-xs text-slate-500">{isBn ? 'মোট সম্পদ ও ব্যালেন্স যাচাই' : 'Total Assets & Audit Check'}</div>
-                  <div className="text-lg font-display font-bold font-mono tabular-nums mt-1">
-                    ৳{statements.balance_sheet.total_assets.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  <div className="text-xs text-slate-500">{isBn ? 'মোট সম্পদ ও অডিট স্থিতি' : 'Total Assets & Audit Check'}</div>
+                  <div className="text-lg font-display font-bold font-mono tabular-nums mt-1 text-slate-900 dark:text-white">
+                    ৳{statements.balance_sheet.total_assets.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </div>
-                  <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
+                  <div className="text-[11px] flex items-center gap-1 mt-0.5 text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>
                       {statements.trial_balance.is_balanced && statements.balance_sheet.is_balanced
                         ? isBn
-                          ? 'ট্রায়াল ব্যালেন্স ও ব্যালেন্স শিট সুষম'
-                          : 'Trial Balance & Balance Sheet Balanced'
+                          ? 'ট্রায়াল ব্যালেন্স ও ব্যালেন্স শিট সুষম ✓'
+                          : 'Trial Balance & Balance Sheet Balanced ✓'
                         : isBn
                         ? 'পার্থক্য পাওয়া গেছে'
                         : 'Variance Detected'}
@@ -2391,66 +2393,65 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Profit & Loss Statement */}
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-semibold text-xs">
+                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 font-display font-semibold text-sm">
                     {isBn ? 'লাভ-ক্ষতি বিবরণী (Profit & Loss Statement)' : 'Income Statement (Profit & Loss)'}
                   </div>
                   <div className="p-4 space-y-3 text-xs">
                     <div>
-                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1.5">
+                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1">
                         {isBn ? 'আয়সমূহ (Revenue)' : 'Revenue'}
                       </div>
                       {statements.profit_and_loss.revenues.map((a) => (
                         <div key={a.id} className="flex justify-between py-1">
                           <span>
-                            {a.account_code} {a.name}
+                            <span className="font-mono text-slate-400 mr-1.5">{a.account_code}</span>
+                            {a.name}
                           </span>
-                          <span className="font-mono tabular-nums">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                          <span className="font-mono">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       ))}
                       <div className="flex justify-between py-1.5 border-t border-slate-100 dark:border-slate-800 font-semibold">
                         <span>{isBn ? 'মোট বিক্রয় ও আয়' : 'Total Revenue'}</span>
-                        <span className="font-mono tabular-nums">
-                          ৳{statements.profit_and_loss.total_revenue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </span>
+                        <span className="font-mono">৳{statements.profit_and_loss.total_revenue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                       </div>
                     </div>
 
                     <div>
-                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1.5">
+                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1">
                         {isBn ? 'বাদ: বিক্রীত পণ্যের খরচ (COGS)' : 'Less: Cost of Goods Sold (COGS)'}
                       </div>
                       {statements.profit_and_loss.cogs.map((a) => (
                         <div key={a.id} className="flex justify-between py-1 text-slate-600 dark:text-slate-300">
                           <span>
-                            {a.account_code} {a.name}
+                            <span className="font-mono text-slate-400 mr-1.5">{a.account_code}</span>
+                            {a.name}
                           </span>
-                          <span className="font-mono tabular-nums">-৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                          <span className="font-mono">-৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       ))}
                       <div className="flex justify-between py-1.5 border-t border-slate-100 dark:border-slate-800 font-semibold bg-slate-50 dark:bg-slate-950 px-2 rounded">
                         <span>{isBn ? 'মোট মুনাফা (Gross Profit)' : 'Gross Profit'}</span>
-                        <span className="font-mono tabular-nums">
-                          ৳{statements.profit_and_loss.gross_profit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </span>
+                        <span className="font-mono">৳{statements.profit_and_loss.gross_profit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                       </div>
                     </div>
 
                     <div>
-                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1.5">
+                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1">
                         {isBn ? 'বাদ: পরিচালন খরচ (Operating Expenses)' : 'Less: Operating Expenses'}
                       </div>
                       {statements.profit_and_loss.expenses.map((a) => (
                         <div key={a.id} className="flex justify-between py-1 text-slate-600 dark:text-slate-300">
                           <span>
-                            {a.account_code} {a.name}
+                            <span className="font-mono text-slate-400 mr-1.5">{a.account_code}</span>
+                            {a.name}
                           </span>
-                          <span className="font-mono tabular-nums">-৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                          <span className="font-mono">-৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       ))}
-                      <div className="flex justify-between py-2 mt-2 border-t-2 border-slate-900 dark:border-amber-600 font-bold text-sm">
+                      <div className="flex justify-between py-2 mt-2 border-t-2 border-slate-300 dark:border-slate-700 font-bold text-sm">
                         <span>{isBn ? 'নিট লাভ / (ক্ষতি)' : 'Net Profit / (Loss)'}</span>
                         <span
-                          className={`font-mono tabular-nums ${
+                          className={`font-mono ${
                             statements.profit_and_loss.net_profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'
                           }`}
                         >
@@ -2463,62 +2464,67 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
 
                 {/* Balance Sheet */}
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between">
-                    <span className="font-semibold text-xs">{isBn ? 'ব্যালেন্স শিট (Balance Sheet)' : 'Balance Sheet'}</span>
-                    <span className="text-[11px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <span className="font-display font-semibold text-sm">
+                      {isBn ? 'ব্যালেন্স শিট (Balance Sheet)' : 'Balance Sheet'}
+                    </span>
+                    <span
+                      className={`text-[11px] font-mono font-semibold ${
+                        statements.balance_sheet.is_balanced ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'
+                      }`}
+                    >
                       {statements.balance_sheet.is_balanced ? (isBn ? 'সুষম ✓' : 'Assets = L + E ✓') : 'Variance'}
                     </span>
                   </div>
                   <div className="p-4 space-y-3 text-xs">
                     <div>
-                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1.5">
+                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1">
                         {isBn ? 'সম্পদসমূহ (Assets)' : 'Assets'}
                       </div>
                       {statements.balance_sheet.assets.map((a) => (
                         <div key={a.id} className="flex justify-between py-1">
                           <span>
-                            {a.account_code} {a.name}
+                            <span className="font-mono text-slate-400 mr-1.5">{a.account_code}</span>
+                            {a.name}
                           </span>
-                          <span className="font-mono tabular-nums">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                          <span className="font-mono">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       ))}
                       <div className="flex justify-between py-1.5 border-t border-slate-200 dark:border-slate-700 font-bold bg-slate-50 dark:bg-slate-950 px-2 rounded">
                         <span>{isBn ? 'মোট সম্পদ (Total Assets)' : 'Total Assets'}</span>
-                        <span className="font-mono tabular-nums">
-                          ৳{statements.balance_sheet.total_assets.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </span>
+                        <span className="font-mono">৳{statements.balance_sheet.total_assets.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                       </div>
                     </div>
 
                     <div>
-                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1.5">
+                      <div className="font-semibold text-slate-500 uppercase text-[11px] mb-1">
                         {isBn ? 'দায় ও মালিকানা মূলধন (Liabilities & Equity)' : 'Liabilities & Owner Equity'}
                       </div>
                       {statements.balance_sheet.liabilities.map((a) => (
                         <div key={a.id} className="flex justify-between py-1">
                           <span>
-                            {a.account_code} {a.name}
+                            <span className="font-mono text-slate-400 mr-1.5">{a.account_code}</span>
+                            {a.name}
                           </span>
-                          <span className="font-mono tabular-nums">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                          <span className="font-mono">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       ))}
                       {statements.balance_sheet.equity.map((a) => (
                         <div key={a.id} className="flex justify-between py-1">
                           <span>
-                            {a.account_code} {a.name}
+                            <span className="font-mono text-slate-400 mr-1.5">{a.account_code}</span>
+                            {a.name}
                           </span>
-                          <span className="font-mono tabular-nums">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                          <span className="font-mono">৳{a.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                         </div>
                       ))}
                       <div className="flex justify-between py-1 text-slate-600 dark:text-slate-300">
                         <span>{isBn ? 'চলতি সময়কালের নিট লাভ / (ক্ষতি)' : 'Current Period Net Profit / (Loss)'}</span>
-                        <span className="font-mono tabular-nums">
-                          ৳{statements.balance_sheet.current_net_profit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </span>
+                        <span className="font-mono">৳{statements.balance_sheet.current_net_profit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                       </div>
-                      <div className="flex justify-between py-2 mt-2 border-t-2 border-slate-900 dark:border-amber-600 font-bold text-sm">
+                      <div className="flex justify-between py-2 mt-2 border-t-2 border-slate-300 dark:border-slate-700 font-bold text-sm">
                         <span>{isBn ? 'মোট দায় ও মালিকানা মূলধন' : 'Total Liabilities & Equity'}</span>
-                        <span className="font-mono tabular-nums">
+                        <span className="font-mono">
                           ৳{statements.balance_sheet.total_liabilities_and_equity.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
@@ -2529,13 +2535,11 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
 
               {/* Full Trial Balance Table */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-xs font-semibold">{isBn ? 'সম্পূর্ণ ট্রায়াল ব্যালেন্স (Trial Balance)' : 'Trial Balance'}</span>
-                  <span
-                    className={`text-xs font-mono font-semibold ${
-                      statements.trial_balance.is_balanced ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600'
-                    }`}
-                  >
+                <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-sm font-display font-semibold">
+                    {isBn ? 'সম্পূর্ণ ট্রায়াল ব্যালেন্স (Trial Balance)' : 'Trial Balance'}
+                  </span>
+                  <span className={`text-xs font-mono font-semibold ${statements.trial_balance.is_balanced ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'}`}>
                     {statements.trial_balance.is_balanced
                       ? isBn
                         ? 'ডেবিট = ক্রেডিট (সুষম ✓)'
@@ -2544,42 +2548,44 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
                   </span>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
-                        <th className="text-left px-4 py-2.5 font-medium">{t('acc.accountCode')}</th>
-                        <th className="text-left px-4 py-2.5 font-medium">{t('acc.accountName')}</th>
-                        <th className="text-left px-4 py-2.5 font-medium">{t('acc.type')}</th>
-                        <th className="text-right px-4 py-2.5 font-medium">{isBn ? 'ডেবিট ব্যালেন্স (৳)' : 'Debit Balance (৳)'}</th>
-                        <th className="text-right px-4 py-2.5 font-medium">{isBn ? 'ক্রেডিট ব্যালেন্স (৳)' : 'Credit Balance (৳)'}</th>
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500">
+                      <tr>
+                        <th className="py-2.5 px-4">{t('acc.accountCode')}</th>
+                        <th className="py-2.5 px-4">{t('acc.accountName')}</th>
+                        <th className="py-2.5 px-4">{t('acc.type')}</th>
+                        <th className="py-2.5 px-4 text-right">{isBn ? 'ডেবিট ব্যালেন্স (৳)' : 'Debit Balance (৳)'}</th>
+                        <th className="py-2.5 px-4 text-right">{isBn ? 'ক্রেডিট ব্যালেন্স (৳)' : 'Credit Balance (৳)'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {statements.trial_balance.rows.map((r) => (
                         <tr key={r.id}>
-                          <td className="px-4 py-2.5 font-mono">{r.account_code}</td>
-                          <td className="px-4 py-2.5 font-medium">{r.name}</td>
-                          <td className="px-4 py-2.5 text-slate-500">{r.account_type}</td>
-                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                          <td className="py-2 px-4 font-mono">{r.account_code}</td>
+                          <td className="py-2 px-4 font-medium">{r.name}</td>
+                          <td className="py-2 px-4 text-slate-500">{r.account_type}</td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums">
                             {r.debit_balance > 0 ? `৳${r.debit_balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '-'}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                          <td className="py-2 px-4 text-right font-mono tabular-nums">
                             {r.credit_balance > 0 ? `৳${r.credit_balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '-'}
                           </td>
                         </tr>
                       ))}
-                      <tr className="bg-slate-50 dark:bg-slate-950 font-bold">
-                        <td colSpan={3} className="px-4 py-3 text-right">
-                          {isBn ? 'সর্বমোট ট্রায়াল ব্যালেন্স' : 'TOTAL TRIAL BALANCE'}
+                    </tbody>
+                    <tfoot className="bg-slate-50 dark:bg-slate-950 font-bold border-t-2 border-slate-200 dark:border-slate-700">
+                      <tr>
+                        <td colSpan={3} className="py-2.5 px-4 text-right">
+                          {isBn ? 'সর্বমোট ট্রায়াল ব্যালেন্স:' : 'TOTAL TRIAL BALANCE:'}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums">
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                           ৳{statements.trial_balance.total_debit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums">
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                           ৳{statements.trial_balance.total_credit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
                       </tr>
-                    </tbody>
+                    </tfoot>
                   </table>
                 </div>
               </div>
@@ -2590,30 +2596,31 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
 
       {/* TAB 5: All Parties Due & Advance Summary */}
       {subTab === 'parties' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <select
-              value={partyFilter}
-              onChange={(e) => setPartyFilter(e.target.value as 'ALL' | 'CUSTOMER' | 'SUPPLIER' | 'BOTH')}
-              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-            >
-              <option value="ALL">
-                {t('common.all')} ({parties.length})
-              </option>
-              <option value="CUSTOMER">{t('party.customers')}</option>
-              <option value="SUPPLIER">{t('party.suppliers')}</option>
-              <option value="BOTH">{t('party.roleBoth')}</option>
-            </select>
-            <div className="flex flex-wrap gap-1.5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-display font-semibold">{t('party.allPartiesSummary')}</h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={partyFilter}
+                onChange={(e) => setPartyFilter(e.target.value as 'ALL' | 'CUSTOMER' | 'SUPPLIER' | 'BOTH')}
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="ALL">
+                  {t('common.all')} ({parties.length})
+                </option>
+                <option value="CUSTOMER">{t('party.customers')}</option>
+                <option value="SUPPLIER">{t('party.suppliers')}</option>
+                <option value="BOTH">{t('party.roleBoth')}</option>
+              </select>
               <button
                 onClick={() => exportPartiesSummaryPdf('en')}
-                className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
               >
                 <FileText className="w-3.5 h-3.5" /> {t('rep.pdfEn')}
               </button>
               <button
                 onClick={() => exportPartiesSummaryPdf('bn')}
-                className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
               >
                 <FileText className="w-3.5 h-3.5" /> {t('rep.pdfBn')}
               </button>
@@ -2641,72 +2648,70 @@ export const AccountingPartiesModule: React.FC<AccountingPartiesModuleProps> = (
                     lang
                   )
                 }
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 dark:bg-amber-600 text-white text-xs font-medium whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" /> {t('common.excel')}
+                <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
               </button>
             </div>
           </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
-                    <th className="text-left px-4 py-3 font-medium">{t('party.code')}</th>
-                    <th className="text-left px-4 py-3 font-medium">{t('party.details')}</th>
-                    <th className="text-left px-4 py-3 font-medium">{t('acc.type')}</th>
-                    <th className="text-right px-4 py-3 font-medium">{t('party.totalPurchased')}</th>
-                    <th className="text-right px-4 py-3 font-medium">{t('party.totalSales')}</th>
-                    <th className="text-right px-4 py-3 font-medium">{t('party.dueBalance')} / {t('party.advance')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredParties.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                        {t('party.noLedgerEntries')}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500">
+                <tr>
+                  <th className="py-2.5 px-4">{t('party.code')}</th>
+                  <th className="py-2.5 px-4">{t('party.details')}</th>
+                  <th className="py-2.5 px-4">{t('acc.type')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('party.totalPurchased')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('party.totalSales')}</th>
+                  <th className="py-2.5 px-4 text-right">
+                    {t('party.dueBalance')} / {t('party.advance')}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredParties.map((p) => {
+                  const isCust = p.party_type === 'CUSTOMER';
+                  const isSupp = p.party_type === 'SUPPLIER';
+                  let balText = t('party.settled');
+                  let balClass = 'text-slate-500';
+                  if (p.current_balance < 0) {
+                    balText = isCust
+                      ? `${isBn ? 'কাস্টমার অগ্রিম' : 'Customer Advance'} ৳${Math.abs(p.current_balance).toLocaleString('en-IN')}`
+                      : `${isBn ? 'সাপ্লায়ার বকেয়া' : 'Supplier Due'} ৳${Math.abs(p.current_balance).toLocaleString('en-IN')}`;
+                    balClass = isCust ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400';
+                  } else if (p.current_balance > 0) {
+                    balText = isSupp
+                      ? `${isBn ? 'সাপ্লায়ার অগ্রিম' : 'Supplier Advance'} ৳${p.current_balance.toLocaleString('en-IN')}`
+                      : `${isBn ? 'কাস্টমার বকেয়া' : 'Customer Due'} ৳${p.current_balance.toLocaleString('en-IN')}`;
+                    balClass = isSupp ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400';
+                  }
+                  return (
+                    <tr key={p.id}>
+                      <td className="py-2.5 px-4 font-mono">{p.party_code}</td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium">{p.name}</div>
+                        <div className="text-[11px] font-mono text-slate-400">{p.phone || '-'}</div>
                       </td>
+                      <td className="py-2.5 px-4 text-slate-500">{p.party_type}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        ৳{Number(p.total_purchased || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        ৳{Number(p.total_sold || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${balClass}`}>{balText}</td>
                     </tr>
-                  ) : (
-                    filteredParties.map((p) => {
-                      const isCust = p.party_type === 'CUSTOMER';
-                      const isSupp = p.party_type === 'SUPPLIER';
-                      let balText = t('party.settled');
-                      let balClass = 'text-slate-500';
-                      if (p.current_balance < 0) {
-                        balText = isCust
-                          ? `${isBn ? 'কাস্টমার অগ্রিম' : 'Customer Advance'} ৳${Math.abs(p.current_balance).toLocaleString('en-IN')}`
-                          : `${isBn ? 'সাপ্লায়ার বকেয়া' : 'Supplier Due'} ৳${Math.abs(p.current_balance).toLocaleString('en-IN')}`;
-                        balClass = isCust ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400';
-                      } else if (p.current_balance > 0) {
-                        balText = isSupp
-                          ? `${isBn ? 'সাপ্লায়ার অগ্রিম' : 'Supplier Advance'} ৳${p.current_balance.toLocaleString('en-IN')}`
-                          : `${isBn ? 'কাস্টমার বকেয়া' : 'Customer Due'} ৳${p.current_balance.toLocaleString('en-IN')}`;
-                        balClass = isSupp ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400';
-                      }
-                      return (
-                        <tr key={p.id}>
-                          <td className="px-4 py-3 font-mono font-medium">{p.party_code}</td>
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-slate-900 dark:text-white">{p.name}</div>
-                            <div className="text-slate-500">{p.phone || '-'}</div>
-                          </td>
-                          <td className="px-4 py-3">{p.party_type}</td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums">
-                            ৳{Number(p.total_purchased || 0).toLocaleString('en-IN')}
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums">
-                            ৳{Number(p.total_sold || 0).toLocaleString('en-IN')}
-                          </td>
-                          <td className={`px-4 py-3 text-right font-mono tabular-nums font-semibold ${balClass}`}>{balText}</td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                  );
+                })}
+                {filteredParties.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                      {t('party.noLedgerEntries')}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

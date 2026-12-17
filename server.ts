@@ -313,6 +313,19 @@ app.get('/api/v1/health', async (_req, res) => {
   });
 });
 
+app.get(['/privacy-policy', '/privacy-policy.html'], (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'privacy-policy.html'),
+    path.resolve(process.cwd(), 'public', 'privacy-policy.html'),
+  ];
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (found) {
+    res.sendFile(found);
+    return;
+  }
+  res.status(404).send('Privacy policy not found');
+});
+
 app.get('/api/v1/speed-probe', async (req, res) => {
   const reqBytes = Number(req.query.bytes ?? 131072);
   const byteLen = Number.isFinite(reqBytes) ? Math.max(0, Math.min(1048576, Math.round(reqBytes))) : 131072;

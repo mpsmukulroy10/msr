@@ -12,14 +12,14 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon.ico', 'icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'Maya Special Rice',
           short_name: 'Maya Rice',
           description: 'Enterprise Rice Mill Management System with offline-first operations, multi-godown tracking, and production costing.',
-          theme_color: '#0F172A',
-          background_color: '#F8FAFC',
+          theme_color: '#111D35',
+          background_color: '#111D35',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -82,7 +82,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: process.env.DISABLE_HMR !== 'true',
+          enabled: true,
           type: 'module',
         },
       }),

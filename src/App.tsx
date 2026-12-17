@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   BarChart3,
@@ -32,6 +33,7 @@ import { AdminReportsModule, type AdminSubTab } from './components/AdminReportsM
 import { DashboardModule } from './components/DashboardModule';
 import { InventoryModule } from './components/InventoryModule';
 import { LoginView } from './components/LoginView';
+import { SETTLE_EASE, TabTransition } from './components/MotionPrimitives';
 import { PartiesDirectoryPage } from './components/PartiesDirectoryPage';
 import { ProcurementModule } from './components/ProcurementModule';
 import { ProductCategoriesPage } from './components/ProductCategoriesPage';
@@ -189,6 +191,7 @@ class AppErrorBoundary extends React.Component<
 
 export default function App() {
   const { lang, setLang, t } = useI18n();
+  const prefersReduced = useReducedMotion();
   const [user, setUser] = useState<EmployeeUser | null>(() => {
     const tok = getStoredToken();
     const u = getStoredUser<EmployeeUser>();
@@ -612,9 +615,9 @@ export default function App() {
   return (
     <AppErrorBoundary>
     <div className="min-h-screen bg-[var(--theme-canvas-light)] dark:bg-[var(--theme-canvas-dark)] text-slate-900 dark:text-slate-100 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:sticky lg:top-0 lg:h-screen w-72 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-        <div className="px-5 h-16 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3 shrink-0">
+      {/* Desktop Tactile Sidebar */}
+      <aside className="hidden lg:flex lg:sticky lg:top-0 lg:h-screen w-72 shrink-0 flex-col bg-[#FAF7F1] dark:bg-slate-900 border-r border-slate-200/90 dark:border-slate-800">
+        <div className="px-5 h-16 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-3 shrink-0">
           {companySettings.logo_data_url ? (
             <img
               src={companySettings.logo_data_url}
@@ -622,9 +625,11 @@ export default function App() {
               className="w-9 h-9 rounded-xl bg-white border border-slate-200 dark:border-slate-700 object-contain p-0.5 shrink-0"
             />
           ) : (
-            <div className="w-9 h-9 rounded-xl bg-amber-600 flex items-center justify-center text-white font-display font-bold text-xs shrink-0 shadow-xs">
-              {companySettings.short_code || 'SG'}
-            </div>
+            <img
+              src="/icon.svg"
+              alt={companyDisplayName || 'Maya Special Rice'}
+              className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 object-cover shrink-0 shadow-xs"
+            />
           )}
           <div className="min-w-0">
             <div className="font-display font-bold text-base tracking-tight text-slate-900 dark:text-white truncate">
@@ -636,41 +641,50 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-3.5 space-y-4 overflow-y-auto">
-          {navGroups.map((grp) => {
-            const groupItems = visibleNavItems.filter((item) => item.group === grp);
-            if (groupItems.length === 0) return null;
-            return (
-              <div key={grp} className="space-y-1">
-                {grp !== 'overview' && (
-                  <div className="px-3 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                    {lang === 'bn' ? NAV_GROUP_LABELS[grp].bn : NAV_GROUP_LABELS[grp].en}
-                  </div>
-                )}
-                {groupItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      onClick={() => setActiveTab(item.key)}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                        active
-                          ? 'bg-amber-600 text-white shadow-xs'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
-                      <span className="whitespace-nowrap truncate">{getNavLabel(item.key, item.labelKey)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </nav>
+        <LayoutGroup id="sidebar-nav">
+          <nav className="flex-1 px-3 py-4 space-y-4 overflow-y-auto">
+            {navGroups.map((grp) => {
+              const groupItems = visibleNavItems.filter((item) => item.group === grp);
+              if (groupItems.length === 0) return null;
+              return (
+                <div key={grp} className="space-y-0.5">
+                  {grp !== 'overview' && (
+                    <div className="px-3 pt-1.5 pb-1 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-slate-500">
+                      {lang === 'bn' ? NAV_GROUP_LABELS[grp].bn : NAV_GROUP_LABELS[grp].en}
+                    </div>
+                  )}
+                  {groupItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        onClick={() => setActiveTab(item.key)}
+                        className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                          active
+                            ? 'text-white'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="sidebarActivePill"
+                            transition={prefersReduced ? { duration: 0 } : { duration: 0.24, ease: SETTLE_EASE }}
+                            className="absolute inset-0 rounded-xl bg-amber-600 shadow-xs"
+                          />
+                        )}
+                        <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
+                        <span className="relative z-10 whitespace-nowrap truncate">{getNavLabel(item.key, item.labelKey)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </nav>
+        </LayoutGroup>
 
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
+        <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs bg-slate-100/55 dark:bg-slate-950/40 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 font-display font-bold flex items-center justify-center shrink-0">
               {userInitials}
@@ -687,14 +701,14 @@ export default function App() {
               setPwdForm({ current_password: '', new_password: '', confirm_password: '' });
               setShowPwdModal(true);
             }}
-            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-[#FCF9F3] dark:bg-slate-900 hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span>{lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন' : 'Change Password'}</span>
           </button>
           <div className="flex items-center justify-between gap-2 px-1 py-1">
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {lang === 'bn' ? 'থিম কালার' : 'Theme'}
+              {lang === 'bn' ? 'থিম কালার' : 'Palette'}
             </span>
             <div className="flex items-center gap-1.5" role="group" aria-label={lang === 'bn' ? 'থিম কালার নির্বাচন' : 'Select theme color'}>
               {THEME_PALETTES.map((p) => {
@@ -722,14 +736,14 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setDarkMode(!darkMode)}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-[#FCF9F3] dark:bg-slate-900 hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap"
             >
               {darkMode ? <Sun className="w-3.5 h-3.5 shrink-0" /> : <Moon className="w-3.5 h-3.5 shrink-0" />}
               <span>{darkMode ? t('common.light') : t('common.dark')}</span>
             </button>
             <button
               onClick={handleLogout}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-[#FCF9F3] dark:bg-slate-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>{t('common.signOut')}</span>
@@ -739,18 +753,23 @@ export default function App() {
       </aside>
 
       {/* Mobile Drawer */}
+      <AnimatePresence>
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-72 max-w-[82vw] bg-white dark:bg-slate-900 h-full border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-xl">
+          <motion.div
+            initial={prefersReduced ? false : { x: -24, opacity: 0.9 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={prefersReduced ? undefined : { x: -24, opacity: 0 }}
+            transition={{ duration: 0.2, ease: SETTLE_EASE }}
+            className="w-72 max-w-[82vw] bg-[#FAF7F1] dark:bg-slate-900 h-full border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-xl"
+          >
             <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                {companySettings.logo_data_url && (
-                  <img
-                    src={companySettings.logo_data_url}
-                    alt={companyDisplayName || 'Logo'}
-                    className="w-8 h-8 rounded-lg bg-white border border-slate-200 dark:border-slate-700 object-contain p-0.5 shrink-0"
-                  />
-                )}
+                <img
+                  src={companySettings.logo_data_url || '/icon.svg'}
+                  alt={companyDisplayName || 'Logo'}
+                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 dark:border-slate-700 object-contain shrink-0"
+                />
                 <div className="min-w-0">
                   <div className="font-display font-bold text-sm truncate">{companyDisplayName || t('app.brand')}</div>
                   <div className="text-[11px] text-slate-500 truncate">{user.full_name} · {user.role_name}</div>
@@ -758,7 +777,7 @@ export default function App() {
               </div>
               <button
                 onClick={() => setMobileMenuOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800"
                 aria-label="Close Navigation"
               >
                 <X className="w-5 h-5" />
@@ -788,7 +807,7 @@ export default function App() {
                           className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors ${
                             active
                               ? 'bg-amber-600 text-white'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
                           }`}
                         >
                           <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
@@ -856,18 +875,19 @@ export default function App() {
                 <span>{t('common.signOut')}</span>
               </button>
             </div>
-          </div>
-          <div className="flex-1 bg-black/50 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
+          </motion.div>
+          <div className="flex-1 bg-[#120E0B]/50 backdrop-blur-[2px]" onClick={() => setMobileMenuOpen(false)} />
         </div>
       )}
+      </AnimatePresence>
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-16 bg-[#FCF9F3]/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 shrink-0"
               aria-label="Open Navigation"
             >
               <Menu className="w-5 h-5" />
@@ -893,10 +913,16 @@ export default function App() {
                     <span>{companyDisplayName || t('app.millName')}</span>
                   </span>
                 )}
-                <span className="text-slate-300 hidden sm:inline">/</span>
-                <h1 className="font-display font-semibold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
+                <motion.h1
+                  key={activeTab}
+                  initial={prefersReduced ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, ease: SETTLE_EASE }}
+                  className="font-display font-semibold text-sm sm:text-base text-slate-900 dark:text-white truncate"
+                >
                   {activeNavLabel}
-                </h1>
+                </motion.h1>
               </div>
               <div className="text-[10px] text-slate-500 truncate sm:hidden">
                 {user.role_name} · {companyDisplayName || t('app.millName')}
@@ -921,31 +947,45 @@ export default function App() {
               </button>
             )}
             <div
-              className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5 shrink-0"
+              className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 p-0.5 shrink-0"
               role="group"
               aria-label="Language Switcher"
             >
               <button
                 type="button"
                 onClick={() => setLang('en')}
-                className={`min-h-[34px] px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative min-h-[34px] px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   lang === 'en'
-                    ? 'bg-amber-600 text-white'
+                    ? 'text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                EN
+                {lang === 'en' && (
+                  <motion.span
+                    layoutId="headerLangThumb"
+                    transition={prefersReduced ? { duration: 0 } : { duration: 0.2, ease: SETTLE_EASE }}
+                    className="absolute inset-0 rounded-md bg-amber-600 shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">EN</span>
               </button>
               <button
                 type="button"
                 onClick={() => setLang('bn')}
-                className={`min-h-[34px] px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative min-h-[34px] px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   lang === 'bn'
-                    ? 'bg-amber-600 text-white'
+                    ? 'text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                বাংলা
+                {lang === 'bn' && (
+                  <motion.span
+                    layoutId="headerLangThumb"
+                    transition={prefersReduced ? { duration: 0 } : { duration: 0.2, ease: SETTLE_EASE }}
+                    className="absolute inset-0 rounded-md bg-amber-600 shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">বাংলা</span>
               </button>
             </div>
             <button
@@ -956,14 +996,14 @@ export default function App() {
                 setShowPwdModal(true);
               }}
               title={lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন' : 'Change Password'}
-              className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#FCF9F3] dark:bg-slate-900 text-xs font-medium hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden md:inline">{lang === 'bn' ? 'পাসওয়ার্ড' : 'Password'}</span>
             </button>
             <button
               onClick={() => setSyncDrawerOpen(true)}
-              className="min-h-[38px] flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="min-h-[38px] flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#FCF9F3] dark:bg-slate-900 text-xs font-medium hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">{t('common.sync')}</span>
@@ -975,7 +1015,8 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-3 sm:p-6 pb-24 lg:pb-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto">
+          <TabTransition tabKey={activeTab}>
           {activeTab === 'dashboard' && (
             <DashboardModule
               data={dashboard}
@@ -1157,6 +1198,7 @@ export default function App() {
               onNotify={notify}
             />
           )}
+          </TabTransition>
         </main>
       </div>
 
@@ -1165,7 +1207,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#FCF9F3]/92 dark:bg-slate-900/92 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-5 h-15">
           {mobileBottomNav.map((nav) => {
@@ -1184,12 +1226,19 @@ export default function App() {
                     setMobileMenuOpen(false);
                   }
                 }}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                   isActive
                     ? 'text-amber-700 dark:text-amber-400 font-semibold'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
+                {isActive && (
+                  <motion.span
+                    layoutId="mobileBottomIndicator"
+                    transition={prefersReduced ? { duration: 0 } : { duration: 0.2, ease: SETTLE_EASE }}
+                    className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-amber-600"
+                  />
+                )}
                 <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'stroke-[2.3]' : ''}`} />
                 <span className="truncate max-w-full px-1">{nav.label}</span>
               </button>
@@ -1211,10 +1260,10 @@ export default function App() {
       />
 
       {showPwdModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#120E0B]/55 backdrop-blur-[2px] p-0 sm:p-4">
           <form
             onSubmit={handleChangePassword}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-xl p-5 max-w-sm w-full space-y-4"
+            className="bg-[#FCF9F3] dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl p-5 max-w-sm w-full space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
@@ -1294,8 +1343,14 @@ export default function App() {
         </div>
       )}
 
+      <AnimatePresence>
       {toast && (
-        <div
+        <motion.div
+          key={toast.msg}
+          initial={prefersReduced ? false : { opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={prefersReduced ? undefined : { opacity: 0, y: 8, scale: 0.98 }}
+          transition={{ duration: 0.2, ease: SETTLE_EASE }}
           role="status"
           aria-live="polite"
           className={`no-print fixed bottom-24 lg:bottom-4 right-4 z-50 px-3.5 py-2.5 rounded-xl text-xs font-medium shadow-lg border max-w-[92vw] sm:max-w-md flex items-start gap-2.5 ${
@@ -1326,8 +1381,9 @@ export default function App() {
           >
             <X className="w-3.5 h-3.5" />
           </button>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
     </AppErrorBoundary>
   );
