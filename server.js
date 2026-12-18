@@ -546,6 +546,7 @@ var ERP_TABLES = [
   "accounts",
   "paddy_purchases",
   "paddy_purchase_returns",
+  "paddy_purchase_documents",
   "inventory_lots",
   "stock_transfers",
   "paddy_drying_batches",
@@ -563,7 +564,9 @@ var ERP_TABLES = [
   "sales_invoices",
   "sales_invoice_items",
   "sales_invoice_lot_allocations",
+  "sales_returns",
   "paddy_sales",
+  "paddy_sale_returns",
   "stock_ledger",
   "weighbridge_logs",
   "qr_tags",
@@ -797,8 +800,10 @@ var SERIAL_ID_TABLES = /* @__PURE__ */ new Set([
   "stock_ledger",
   "paddy_purchases",
   "paddy_purchase_returns",
+  "paddy_purchase_documents",
   "stock_transfers",
   "paddy_sales",
+  "paddy_sale_returns",
   "paddy_drying_batches",
   "chatal_batches",
   "chatal_batch_inputs",
@@ -814,6 +819,7 @@ var SERIAL_ID_TABLES = /* @__PURE__ */ new Set([
   "sales_invoices",
   "sales_invoice_items",
   "sales_invoice_lot_allocations",
+  "sales_returns",
   "weighbridge_logs",
   "journal_entries",
   "journal_lines",
@@ -1166,6 +1172,7 @@ var db = {
   }
 };
 var RESETTABLE_TABLES = /* @__PURE__ */ new Set([
+  "sales_returns",
   "sales_invoice_lot_allocations",
   "stock_ledger",
   "production_outputs",
@@ -1174,10 +1181,17 @@ var RESETTABLE_TABLES = /* @__PURE__ */ new Set([
   "production_batch_inputs",
   "production_cost_sheets",
   "production_batches",
+  "chatal_batch_dispatches",
+  "chatal_expense_payments",
+  "chatal_batch_expenses",
+  "chatal_batch_inputs",
+  "chatal_batches",
   "paddy_drying_batches",
   "sales_invoice_items",
   "sales_invoices",
+  "paddy_purchase_documents",
   "paddy_purchase_returns",
+  "paddy_sale_returns",
   "paddy_sales",
   "stock_transfers",
   "supplier_bag_ledger",
@@ -1450,6 +1464,20 @@ var MYSQL_DDL_STATEMENTS = [
       FOREIGN KEY (account_id) REFERENCES accounts(id),
       FOREIGN KEY (created_by) REFERENCES employees(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS paddy_purchase_documents (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      purchase_id INT NOT NULL,
+      doc_type VARCHAR(40) NOT NULL DEFAULT 'SCALE_SLIP',
+      title VARCHAR(191) NOT NULL DEFAULT '',
+      file_name VARCHAR(191) NOT NULL DEFAULT '',
+      mime_type VARCHAR(80) NOT NULL,
+      file_size INT NOT NULL DEFAULT 0,
+      data_url LONGTEXT NOT NULL,
+      created_by INT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (purchase_id) REFERENCES paddy_purchases(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES employees(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS stock_transfers (
       id INT AUTO_INCREMENT PRIMARY KEY,
       client_uuid VARCHAR(64) NOT NULL UNIQUE,
@@ -1501,6 +1529,8 @@ var MYSQL_DDL_STATEMENTS = [
       settlement_rate DOUBLE NOT NULL DEFAULT 0,
       source_lot_id INT,
       extra_torn_bags INT NOT NULL DEFAULT 0,
+      returned_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      returned_amount DOUBLE NOT NULL DEFAULT 0,
       notes TEXT,
       qr_code_uid VARCHAR(64) NOT NULL UNIQUE,
       created_by INT NOT NULL,
@@ -1508,6 +1538,33 @@ var MYSQL_DDL_STATEMENTS = [
       FOREIGN KEY (customer_id) REFERENCES parties(id),
       FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
       FOREIGN KEY (item_id) REFERENCES items(id),
+      FOREIGN KEY (created_by) REFERENCES employees(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS paddy_sale_returns (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      client_uuid VARCHAR(64) NOT NULL UNIQUE,
+      return_no VARCHAR(64) NOT NULL UNIQUE,
+      sale_id INT NOT NULL,
+      customer_id INT NOT NULL,
+      item_id INT NOT NULL,
+      warehouse_id INT NOT NULL,
+      return_type VARCHAR(40) NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      return_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      return_bags INT NOT NULL DEFAULT 0,
+      return_jute_bags INT NOT NULL DEFAULT 0,
+      return_plastic_bags INT NOT NULL DEFAULT 0,
+      return_amount DOUBLE NOT NULL,
+      cogs_reversed DOUBLE NOT NULL DEFAULT 0,
+      refund_mode VARCHAR(40) NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INT,
+      reason TEXT,
+      created_by INT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (sale_id) REFERENCES paddy_sales(id),
+      FOREIGN KEY (customer_id) REFERENCES parties(id),
+      FOREIGN KEY (item_id) REFERENCES items(id),
+      FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id),
       FOREIGN KEY (created_by) REFERENCES employees(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS paddy_drying_batches (
@@ -1787,6 +1844,8 @@ var MYSQL_DDL_STATEMENTS = [
       total_amount DOUBLE NOT NULL,
       total_cogs DOUBLE NOT NULL,
       paid_amount DOUBLE NOT NULL DEFAULT 0,
+      returned_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      returned_amount DOUBLE NOT NULL DEFAULT 0,
       payment_status VARCHAR(30) NOT NULL DEFAULT 'UNPAID',
       vehicle_no VARCHAR(80),
       qr_code_uid VARCHAR(64) NOT NULL UNIQUE,
@@ -1831,6 +1890,28 @@ var MYSQL_DDL_STATEMENTS = [
       FOREIGN KEY (lot_id) REFERENCES inventory_lots(id),
       FOREIGN KEY (batch_id) REFERENCES production_batches(id),
       FOREIGN KEY (item_id) REFERENCES items(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS sales_returns (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      client_uuid VARCHAR(64) NOT NULL UNIQUE,
+      return_no VARCHAR(64) NOT NULL UNIQUE,
+      invoice_id INT NOT NULL,
+      customer_id INT NOT NULL,
+      return_type VARCHAR(40) NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      total_qty_kg DOUBLE NOT NULL DEFAULT 0,
+      total_bags INT NOT NULL DEFAULT 0,
+      return_amount DOUBLE NOT NULL,
+      cogs_reversed DOUBLE NOT NULL DEFAULT 0,
+      refund_mode VARCHAR(40) NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INT,
+      items_json LONGTEXT,
+      reason TEXT,
+      created_by INT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id),
+      FOREIGN KEY (customer_id) REFERENCES parties(id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id),
+      FOREIGN KEY (created_by) REFERENCES employees(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS weighbridge_logs (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1947,6 +2028,7 @@ var MYSQL_DDL_STATEMENTS = [
       email VARCHAR(191) NOT NULL DEFAULT 'admin@gmail.com',
       tax_id VARCHAR(100) NOT NULL DEFAULT 'BIN: 001234567-0101',
       logo_data_url LONGTEXT,
+      apk_download_url VARCHAR(1000) NOT NULL DEFAULT '',
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS supplier_bag_ledger (
@@ -1998,6 +2080,7 @@ async function initMysqlSchema() {
   await ensureMysqlColumn("paddy_purchases", "paddy_condition", "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'");
   await ensureMysqlColumn("paddy_purchases", "split_summary_json", "LONGTEXT");
   await ensureMysqlColumn("company_settings", "logo_data_url", "LONGTEXT");
+  await ensureMysqlColumn("company_settings", "apk_download_url", "VARCHAR(1000) NOT NULL DEFAULT ''");
   await ensureMysqlColumn("inventory_lots", "weight_pending", "TINYINT NOT NULL DEFAULT 0");
   await ensureMysqlColumn("inventory_lots", "pending_cost_total", "DOUBLE NOT NULL DEFAULT 0");
   await ensureMysqlColumn("inventory_lots", "dispatched_qty_kg", "DOUBLE NOT NULL DEFAULT 0");
@@ -2015,6 +2098,10 @@ async function initMysqlSchema() {
   await ensureMysqlColumn("paddy_drying_batches", "notes", "TEXT");
   await ensureMysqlColumn("paddy_sales", "source_lot_id", "INT");
   await ensureMysqlColumn("paddy_sales", "extra_torn_bags", "INT NOT NULL DEFAULT 0");
+  await ensureMysqlColumn("paddy_sales", "returned_qty_kg", "DOUBLE NOT NULL DEFAULT 0");
+  await ensureMysqlColumn("paddy_sales", "returned_amount", "DOUBLE NOT NULL DEFAULT 0");
+  await ensureMysqlColumn("sales_invoices", "returned_qty_kg", "DOUBLE NOT NULL DEFAULT 0");
+  await ensureMysqlColumn("sales_invoices", "returned_amount", "DOUBLE NOT NULL DEFAULT 0");
   await ensureMysqlColumn("inventory_lots", "chatal_batch_id", "INT");
   await ensureMysqlColumn("production_batches", "chatal_batch_id", "INT");
   await ensureMysqlColumn("paddy_sales", "chatal_batch_id", "INT");
@@ -2028,6 +2115,7 @@ async function initPostgresSchema() {
   await ensurePostgresColumn("paddy_purchases", "paddy_condition", "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'");
   await ensurePostgresColumn("paddy_purchases", "split_summary_json", "TEXT");
   await ensurePostgresColumn("company_settings", "logo_data_url", "TEXT");
+  await ensurePostgresColumn("company_settings", "apk_download_url", "VARCHAR(1000) NOT NULL DEFAULT ''");
   await ensurePostgresColumn("inventory_lots", "weight_pending", "SMALLINT NOT NULL DEFAULT 0");
   await ensurePostgresColumn("inventory_lots", "pending_cost_total", "DOUBLE PRECISION NOT NULL DEFAULT 0");
   await ensurePostgresColumn("inventory_lots", "dispatched_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0");
@@ -2045,6 +2133,10 @@ async function initPostgresSchema() {
   await ensurePostgresColumn("paddy_drying_batches", "notes", "TEXT");
   await ensurePostgresColumn("paddy_sales", "source_lot_id", "INTEGER");
   await ensurePostgresColumn("paddy_sales", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0");
+  await ensurePostgresColumn("paddy_sales", "returned_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0");
+  await ensurePostgresColumn("paddy_sales", "returned_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0");
+  await ensurePostgresColumn("sales_invoices", "returned_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0");
+  await ensurePostgresColumn("sales_invoices", "returned_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0");
   await ensurePostgresColumn("inventory_lots", "chatal_batch_id", "INTEGER");
   await ensurePostgresColumn("production_batches", "chatal_batch_id", "INTEGER");
   await ensurePostgresColumn("paddy_sales", "chatal_batch_id", "INTEGER");
@@ -2627,6 +2719,7 @@ async function initSqliteSchema() {
       email TEXT NOT NULL DEFAULT 'admin@gmail.com',
       tax_id TEXT NOT NULL DEFAULT 'BIN: 001234567-0101',
       logo_data_url TEXT,
+      apk_download_url TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -2877,6 +2970,19 @@ async function initSqliteSchema() {
       created_by INTEGER REFERENCES employees(id),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS paddy_purchase_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_id INTEGER NOT NULL REFERENCES paddy_purchases(id) ON DELETE CASCADE,
+      doc_type TEXT NOT NULL DEFAULT 'SCALE_SLIP',
+      title TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL,
+      file_size INTEGER NOT NULL DEFAULT 0,
+      data_url TEXT NOT NULL,
+      created_by INTEGER REFERENCES employees(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
   const ppCols = await db.prepare("PRAGMA table_info(paddy_purchases)").all();
   const ppColNames = new Set(ppCols.map((c) => c.name));
@@ -2899,6 +3005,9 @@ async function initSqliteSchema() {
   const csColNames = new Set(csCols.map((c) => c.name));
   if (!csColNames.has("logo_data_url")) {
     await db.exec("ALTER TABLE company_settings ADD COLUMN logo_data_url TEXT");
+  }
+  if (!csColNames.has("apk_download_url")) {
+    await db.exec("ALTER TABLE company_settings ADD COLUMN apk_download_url TEXT NOT NULL DEFAULT ''");
   }
   const pepCols = await db.prepare("PRAGMA table_info(production_expense_payments)").all();
   const pepColNames = new Set(pepCols.map((c) => c.name));
@@ -3031,6 +3140,62 @@ async function initSqliteSchema() {
   if (!psColNames2.has("chatal_batch_id")) {
     await db.exec("ALTER TABLE paddy_sales ADD COLUMN chatal_batch_id INTEGER");
   }
+  if (!psColNames2.has("returned_qty_kg")) {
+    await db.exec("ALTER TABLE paddy_sales ADD COLUMN returned_qty_kg REAL NOT NULL DEFAULT 0");
+  }
+  if (!psColNames2.has("returned_amount")) {
+    await db.exec("ALTER TABLE paddy_sales ADD COLUMN returned_amount REAL NOT NULL DEFAULT 0");
+  }
+  const siCols = await db.prepare("PRAGMA table_info(sales_invoices)").all();
+  const siColNames = new Set(siCols.map((c) => c.name));
+  if (!siColNames.has("returned_qty_kg")) {
+    await db.exec("ALTER TABLE sales_invoices ADD COLUMN returned_qty_kg REAL NOT NULL DEFAULT 0");
+  }
+  if (!siColNames.has("returned_amount")) {
+    await db.exec("ALTER TABLE sales_invoices ADD COLUMN returned_amount REAL NOT NULL DEFAULT 0");
+  }
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS sales_returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_uuid TEXT NOT NULL UNIQUE,
+      return_no TEXT NOT NULL UNIQUE,
+      invoice_id INTEGER NOT NULL REFERENCES sales_invoices(id),
+      customer_id INTEGER NOT NULL REFERENCES parties(id),
+      return_type TEXT NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      total_qty_kg REAL NOT NULL DEFAULT 0,
+      total_bags INTEGER NOT NULL DEFAULT 0,
+      return_amount REAL NOT NULL,
+      cogs_reversed REAL NOT NULL DEFAULT 0,
+      refund_mode TEXT NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INTEGER REFERENCES accounts(id),
+      items_json TEXT,
+      reason TEXT DEFAULT '',
+      created_by INTEGER REFERENCES employees(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS paddy_sale_returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_uuid TEXT NOT NULL UNIQUE,
+      return_no TEXT NOT NULL UNIQUE,
+      sale_id INTEGER NOT NULL REFERENCES paddy_sales(id),
+      customer_id INTEGER NOT NULL REFERENCES parties(id),
+      item_id INTEGER NOT NULL REFERENCES items(id),
+      warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+      return_type TEXT NOT NULL DEFAULT 'PHYSICAL_RETURN',
+      return_qty_kg REAL NOT NULL DEFAULT 0,
+      return_bags INTEGER NOT NULL DEFAULT 0,
+      return_jute_bags INTEGER NOT NULL DEFAULT 0,
+      return_plastic_bags INTEGER NOT NULL DEFAULT 0,
+      return_amount REAL NOT NULL,
+      cogs_reversed REAL NOT NULL DEFAULT 0,
+      refund_mode TEXT NOT NULL DEFAULT 'ADJUST_RECEIVABLE',
+      account_id INTEGER REFERENCES accounts(id),
+      reason TEXT DEFAULT '',
+      created_by INTEGER REFERENCES employees(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
   const lotCols4 = await db.prepare("PRAGMA table_info(inventory_lots)").all();
   const lotColNames4 = new Set(lotCols4.map((c) => c.name));
   if (!lotColNames4.has("chatal_batch_id")) {
@@ -4260,6 +4425,26 @@ function requirePermission(perm) {
     res.status(403).json({ error: `Permission denied: requires ${perm}` });
   };
 }
+async function requireOwner(req, res, next) {
+  if (!req.user) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  if (req.user.role_code === "OWNER") {
+    next();
+    return;
+  }
+  await writeAuditLog({
+    employeeId: req.user.id,
+    employeeName: req.user.full_name,
+    action: "PERMISSION_DENIED",
+    entityType: "API_ENDPOINT",
+    entityId: req.originalUrl,
+    afterObj: { required_role: "OWNER", actual_role: req.user.role_code },
+    ipAddress: req.ip
+  });
+  res.status(403).json({ error: "Only Admin (OWNER) can delete audit or sync logs" });
+}
 function isPhysicalOnlyUser(user) {
   return user?.role_code === "GODOWN_KEEPER";
 }
@@ -4367,6 +4552,207 @@ app.get("/api/v1/health", async (_req, res) => {
     },
     timestamp: (/* @__PURE__ */ new Date()).toISOString()
   });
+});
+app.get(["/privacy-policy", "/privacy-policy.html"], (_req, res) => {
+  const candidates = [
+    path2.resolve(process.cwd(), "dist", "privacy-policy.html"),
+    path2.resolve(process.cwd(), "public", "privacy-policy.html")
+  ];
+  const found = candidates.find((p) => fs2.existsSync(p));
+  if (found) {
+    res.sendFile(found);
+    return;
+  }
+  res.status(404).send("Privacy policy not found");
+});
+var ANDROID_PACKAGE_ID = "com.mayaspecialrice.erp";
+var ANDROID_APK_FILENAME = "Maya-Special-Rice.apk";
+var GITHUB_ACTIONS_APK_URL = "https://github.com/mpsmukulroy10/msr/actions/workflows/android-playstore.yml";
+function getWritableApkPath() {
+  const dataDir = path2.resolve(path2.dirname(DB_PATH));
+  const resolved = path2.resolve(dataDir, "maya-special-rice.apk");
+  if (!resolved.startsWith(dataDir + path2.sep)) {
+    throw new Error("Invalid APK storage path");
+  }
+  return resolved;
+}
+function findLocalApkFile() {
+  const candidates = [
+    getWritableApkPath(),
+    path2.resolve(process.cwd(), "public", "downloads", "maya-special-rice.apk"),
+    path2.resolve(process.cwd(), "dist", "downloads", "maya-special-rice.apk")
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs2.existsSync(candidate)) {
+        const stat = fs2.statSync(candidate);
+        if (stat.isFile() && stat.size > 1024) {
+          return {
+            path: candidate,
+            size: stat.size,
+            updatedAt: stat.mtime.toISOString()
+          };
+        }
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+function isSafeApkDownloadUrl(rawUrl) {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 1e3) return false;
+  if (/^\/downloads\/[a-zA-Z0-9._-]+$/.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+app.get("/api/v1/public/apk-info", async (_req, res) => {
+  const localApk = findLocalApkFile();
+  const company = await db.prepare("SELECT apk_download_url, updated_at FROM company_settings WHERE id = 1").get();
+  const externalUrl = String(company?.apk_download_url || "").trim();
+  const validExternal = Boolean(externalUrl && isSafeApkDownloadUrl(externalUrl));
+  if (localApk) {
+    res.json({
+      available: true,
+      source: "server_file",
+      download_url: "/downloads/maya-special-rice.apk",
+      external_url: validExternal ? externalUrl : "",
+      file_name: ANDROID_APK_FILENAME,
+      file_size_bytes: localApk.size,
+      updated_at: localApk.updatedAt,
+      package_id: ANDROID_PACKAGE_ID,
+      github_actions_url: GITHUB_ACTIONS_APK_URL
+    });
+    return;
+  }
+  if (validExternal) {
+    res.json({
+      available: true,
+      source: "external_url",
+      download_url: externalUrl,
+      external_url: externalUrl,
+      file_name: ANDROID_APK_FILENAME,
+      file_size_bytes: null,
+      updated_at: company?.updated_at || null,
+      package_id: ANDROID_PACKAGE_ID,
+      github_actions_url: GITHUB_ACTIONS_APK_URL
+    });
+    return;
+  }
+  res.json({
+    available: false,
+    source: "none",
+    download_url: null,
+    external_url: "",
+    file_name: ANDROID_APK_FILENAME,
+    file_size_bytes: null,
+    updated_at: null,
+    package_id: ANDROID_PACKAGE_ID,
+    github_actions_url: GITHUB_ACTIONS_APK_URL
+  });
+});
+app.get(["/downloads/maya-special-rice.apk", "/api/v1/public/download-apk"], async (_req, res) => {
+  const localApk = findLocalApkFile();
+  if (localApk) {
+    res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    res.setHeader("Content-Disposition", `attachment; filename="${ANDROID_APK_FILENAME}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(localApk.path);
+    return;
+  }
+  const company = await db.prepare("SELECT apk_download_url FROM company_settings WHERE id = 1").get();
+  const externalUrl = String(company?.apk_download_url || "").trim();
+  if (externalUrl && isSafeApkDownloadUrl(externalUrl)) {
+    res.redirect(302, externalUrl);
+    return;
+  }
+  res.status(404).json({
+    error: "Android APK file is not uploaded yet. Ask an administrator to upload Maya-Special-Rice.apk or set an APK download URL in Company Settings."
+  });
+});
+app.post(
+  "/api/v1/admin/upload-apk",
+  authenticate,
+  express.raw({
+    type: ["application/vnd.android.package-archive", "application/octet-stream", "application/zip"],
+    limit: "80mb"
+  }),
+  async (req, res) => {
+    const roleCode = req.user?.role_code;
+    const canManage = roleCode === "OWNER" || roleCode === "MANAGER" || (req.user?.permissions || []).includes("employees.manage");
+    if (!canManage) {
+      res.status(403).json({ error: "Only Mill Owner or Manager can upload Android APK builds" });
+      return;
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length < 1024) {
+      res.status(400).json({ error: "Invalid or empty APK file payload" });
+      return;
+    }
+    const buf = req.body;
+    const hasZipMagic = buf[0] === 80 && buf[1] === 75 && buf[2] === 3 && buf[3] === 4;
+    if (!hasZipMagic) {
+      res.status(400).json({ error: "Invalid .apk file signature. Please upload a compiled Android .apk package." });
+      return;
+    }
+    const destPath = getWritableApkPath();
+    const dataDir = path2.dirname(destPath);
+    if (!fs2.existsSync(dataDir)) {
+      fs2.mkdirSync(dataDir, { recursive: true });
+    }
+    const tmpPath = path2.resolve(dataDir, `maya-special-rice.apk.tmp-${Date.now()}`);
+    if (!tmpPath.startsWith(dataDir + path2.sep)) {
+      res.status(500).json({ error: "Invalid temporary file path" });
+      return;
+    }
+    fs2.writeFileSync(tmpPath, buf);
+    fs2.renameSync(tmpPath, destPath);
+    const stat = fs2.statSync(destPath);
+    await writeAuditLog({
+      employeeId: req.user.id,
+      employeeName: req.user.full_name,
+      action: "ANDROID_APK_UPLOADED",
+      entityType: "SYSTEM",
+      entityId: "maya-special-rice.apk",
+      afterObj: { file_size_bytes: stat.size },
+      ipAddress: req.ip
+    });
+    res.json({
+      uploaded: true,
+      file_name: ANDROID_APK_FILENAME,
+      file_size_bytes: stat.size,
+      download_url: "/downloads/maya-special-rice.apk",
+      updated_at: stat.mtime.toISOString()
+    });
+  }
+);
+app.delete("/api/v1/admin/upload-apk", authenticate, async (req, res) => {
+  const roleCode = req.user?.role_code;
+  const canManage = roleCode === "OWNER" || roleCode === "MANAGER" || (req.user?.permissions || []).includes("employees.manage");
+  if (!canManage) {
+    res.status(403).json({ error: "Only Mill Owner or Manager can remove uploaded Android APK builds" });
+    return;
+  }
+  const destPath = getWritableApkPath();
+  let removed = false;
+  if (fs2.existsSync(destPath)) {
+    fs2.unlinkSync(destPath);
+    removed = true;
+  }
+  await writeAuditLog({
+    employeeId: req.user.id,
+    employeeName: req.user.full_name,
+    action: "ANDROID_APK_REMOVED",
+    entityType: "SYSTEM",
+    entityId: "maya-special-rice.apk",
+    afterObj: { removed },
+    ipAddress: req.ip
+  });
+  res.json({ removed });
 });
 app.get("/api/v1/speed-probe", async (req, res) => {
   const reqBytes = Number(req.query.bytes ?? 131072);
@@ -4597,8 +4983,12 @@ app.get("/api/v1/dashboard", authenticate, async (req, res) => {
     };
   });
   const purAgg = await db.prepare("SELECT COALESCE(SUM(total_payable), 0) as total, COALESCE(SUM(discrepancy_flagged), 0) as flagged FROM paddy_purchases").get();
-  const riceSalesAgg = physicalOnly ? { rev: 0, cogs: 0 } : await db.prepare("SELECT COALESCE(SUM(total_amount), 0) as rev, COALESCE(SUM(total_cogs), 0) as cogs FROM sales_invoices").get();
-  const paddySalesAgg = physicalOnly ? { rev: 0, cogs: 0 } : await db.prepare("SELECT COALESCE(SUM(total_amount), 0) as rev, COALESCE(SUM(cogs_amount), 0) as cogs FROM paddy_sales").get();
+  const riceSalesAgg = physicalOnly ? { rev: 0, cogs: 0 } : await db.prepare(
+    "SELECT COALESCE(SUM(total_amount - COALESCE(returned_amount, 0)), 0) as rev, COALESCE(SUM(total_cogs), 0) as cogs FROM sales_invoices"
+  ).get();
+  const paddySalesAgg = physicalOnly ? { rev: 0, cogs: 0 } : await db.prepare(
+    "SELECT COALESCE(SUM(total_amount - COALESCE(returned_amount, 0)), 0) as rev, COALESCE(SUM(cogs_amount), 0) as cogs FROM paddy_sales"
+  ).get();
   const cashBankAgg = physicalOnly ? { bal: 0 } : await db.prepare("SELECT COALESCE(SUM(balance), 0) as bal FROM accounts WHERE account_code IN ('1001', '1002')").get();
   const batchAgg = physicalOnly ? { siddho_batches: 0, atap_batches: 0, avg_yield: 0, total_milled: 0 } : await db.prepare(
     `SELECT
@@ -4805,17 +5195,17 @@ app.get("/api/v1/dashboard", authenticate, async (req, res) => {
 });
 var ENRICHED_PARTIES_SQL = `
   SELECT pt.*,
-    COALESCE((SELECT SUM(pp.total_payable) FROM paddy_purchases pp WHERE pp.supplier_id = pt.id), 0) as total_purchased,
-    COALESCE((SELECT SUM(si.total_amount) FROM sales_invoices si WHERE si.customer_id = pt.id), 0)
-      + COALESCE((SELECT SUM(ps.total_amount) FROM paddy_sales ps WHERE ps.customer_id = pt.id), 0) as total_sold,
+    COALESCE((SELECT SUM(pp.total_payable - COALESCE(pp.returned_amount, 0)) FROM paddy_purchases pp WHERE pp.supplier_id = pt.id), 0) as total_purchased,
+    COALESCE((SELECT SUM(si.total_amount - COALESCE(si.returned_amount, 0)) FROM sales_invoices si WHERE si.customer_id = pt.id), 0)
+      + COALESCE((SELECT SUM(ps.total_amount - COALESCE(ps.returned_amount, 0)) FROM paddy_sales ps WHERE ps.customer_id = pt.id), 0) as total_sold,
     COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.party_id = pt.id AND pay.direction = 'PAYMENT'), 0)
       + COALESCE((SELECT SUM(pp.paid_amount) FROM paddy_purchases pp WHERE pp.supplier_id = pt.id), 0) as total_paid_out,
     COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.party_id = pt.id AND pay.direction = 'RECEIPT'), 0)
       + COALESCE((SELECT SUM(si.paid_amount) FROM sales_invoices si WHERE si.customer_id = pt.id), 0)
       + COALESCE((SELECT SUM(ps.paid_amount) FROM paddy_sales ps WHERE ps.customer_id = pt.id), 0) as total_received_in,
-    COALESCE((SELECT SUM(CASE WHEN pp.total_payable - pp.paid_amount > 0 THEN pp.total_payable - pp.paid_amount ELSE 0 END) FROM paddy_purchases pp WHERE pp.supplier_id = pt.id AND pp.payment_status != 'PAID'), 0) as open_purchase_due,
-    COALESCE((SELECT SUM(CASE WHEN si.total_amount - si.paid_amount > 0 THEN si.total_amount - si.paid_amount ELSE 0 END) FROM sales_invoices si WHERE si.customer_id = pt.id AND si.payment_status != 'PAID'), 0)
-      + COALESCE((SELECT SUM(CASE WHEN ps.total_amount - ps.paid_amount > 0 THEN ps.total_amount - ps.paid_amount ELSE 0 END) FROM paddy_sales ps WHERE ps.customer_id = pt.id AND ps.payment_status != 'PAID'), 0) as open_sales_due
+    COALESCE((SELECT SUM(CASE WHEN (pp.total_payable - COALESCE(pp.returned_amount, 0)) - pp.paid_amount > 0 THEN (pp.total_payable - COALESCE(pp.returned_amount, 0)) - pp.paid_amount ELSE 0 END) FROM paddy_purchases pp WHERE pp.supplier_id = pt.id AND pp.payment_status != 'PAID'), 0) as open_purchase_due,
+    COALESCE((SELECT SUM(CASE WHEN (si.total_amount - COALESCE(si.returned_amount, 0)) - si.paid_amount > 0 THEN (si.total_amount - COALESCE(si.returned_amount, 0)) - si.paid_amount ELSE 0 END) FROM sales_invoices si WHERE si.customer_id = pt.id AND si.payment_status != 'PAID'), 0)
+      + COALESCE((SELECT SUM(CASE WHEN (ps.total_amount - COALESCE(ps.returned_amount, 0)) - ps.paid_amount > 0 THEN (ps.total_amount - COALESCE(ps.returned_amount, 0)) - ps.paid_amount ELSE 0 END) FROM paddy_sales ps WHERE ps.customer_id = pt.id AND ps.payment_status != 'PAID'), 0) as open_sales_due
   FROM parties pt
 `;
 app.get("/api/v1/master", authenticate, async (req, res) => {
@@ -4877,6 +5267,12 @@ app.put("/api/v1/company-settings", authenticate, async (req, res) => {
       return res.status(400).json({ error: "Invalid logo image format. Please upload PNG, JPG, WebP, GIF, or SVG." });
     }
   }
+  const apkDownloadUrl = typeof body.apk_download_url === "string" ? body.apk_download_url.trim() : "";
+  if (apkDownloadUrl && !isSafeApkDownloadUrl(apkDownloadUrl)) {
+    return res.status(400).json({
+      error: "Invalid APK download URL. Must start with https://, http://, or /downloads/"
+    });
+  }
   const existing = await db.prepare("SELECT * FROM company_settings WHERE id = 1").get();
   const shortCode = String(body.short_code || "").trim().toUpperCase().slice(0, 4) || nameEn.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "SG";
   if (existing) {
@@ -4893,6 +5289,7 @@ app.put("/api/v1/company-settings", authenticate, async (req, res) => {
            email = ?,
            tax_id = ?,
            logo_data_url = ?,
+           apk_download_url = ?,
            updated_at = datetime('now')
          WHERE id = 1`
     ).run(
@@ -4906,12 +5303,13 @@ app.put("/api/v1/company-settings", authenticate, async (req, res) => {
       String(body.phone || "").trim(),
       String(body.email || "").trim(),
       String(body.tax_id || "").trim(),
-      logoDataUrl
+      logoDataUrl,
+      apkDownloadUrl
     );
   } else {
     await db.prepare(
-      `INSERT INTO company_settings (id, company_name_en, company_name_bn, short_code, tagline_en, tagline_bn, address_en, address_bn, phone, email, tax_id, logo_data_url, updated_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+      `INSERT INTO company_settings (id, company_name_en, company_name_bn, short_code, tagline_en, tagline_bn, address_en, address_bn, phone, email, tax_id, logo_data_url, apk_download_url, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
     ).run(
       nameEn || nameBn,
       nameBn || nameEn,
@@ -4923,7 +5321,8 @@ app.put("/api/v1/company-settings", authenticate, async (req, res) => {
       String(body.phone || "").trim(),
       String(body.email || "").trim(),
       String(body.tax_id || "").trim(),
-      logoDataUrl
+      logoDataUrl,
+      apkDownloadUrl
     );
   }
   const updated = await db.prepare("SELECT * FROM company_settings WHERE id = 1").get();
@@ -5945,16 +6344,34 @@ app.get("/api/v1/parties/:id/ledger", authenticate, async (req, res) => {
     return;
   }
   const purchases = await db.prepare(
-    `SELECT pp.id, pp.purchase_no, pp.total_payable, pp.paid_amount, pp.payment_status, pp.payment_weight_kg, pp.created_at, i.name as item_name
+    `SELECT pp.id, pp.purchase_no, pp.total_payable, COALESCE(pp.returned_amount, 0) as returned_amount, pp.paid_amount, pp.payment_status, pp.payment_weight_kg, pp.created_at, i.name as item_name
        FROM paddy_purchases pp JOIN items i ON i.id = pp.item_id WHERE pp.supplier_id = ? ORDER BY pp.created_at ASC, pp.id ASC`
   ).all(id);
   const invoices = await db.prepare(
-    `SELECT id, invoice_no, total_amount, paid_amount, payment_status, vehicle_no, created_at
+    `SELECT id, invoice_no, total_amount, COALESCE(returned_amount, 0) as returned_amount, paid_amount, payment_status, vehicle_no, created_at
        FROM sales_invoices WHERE customer_id = ? ORDER BY created_at ASC, id ASC`
   ).all(id);
   const paddySales = await db.prepare(
-    `SELECT ps.id, ps.sale_no, ps.total_amount, ps.paid_amount, ps.payment_status, ps.qty_kg, ps.created_at, i.name as item_name
+    `SELECT ps.id, ps.sale_no, ps.total_amount, COALESCE(ps.returned_amount, 0) as returned_amount, ps.paid_amount, ps.payment_status, ps.qty_kg, ps.created_at, i.name as item_name
        FROM paddy_sales ps JOIN items i ON i.id = ps.item_id WHERE ps.customer_id = ? ORDER BY ps.created_at ASC, ps.id ASC`
+  ).all(id);
+  const purchaseReturns = await db.prepare(
+    `SELECT r.return_no, r.return_qty_kg, r.return_amount, r.refund_mode, r.reason, r.created_at, pp.purchase_no
+       FROM paddy_purchase_returns r
+       JOIN paddy_purchases pp ON pp.id = r.purchase_id
+       WHERE r.supplier_id = ? ORDER BY r.created_at ASC, r.id ASC`
+  ).all(id);
+  const salesReturns = await db.prepare(
+    `SELECT r.return_no, r.return_type, r.total_qty_kg as return_qty_kg, r.return_amount, r.refund_mode, r.reason, r.created_at, si.invoice_no
+       FROM sales_returns r
+       JOIN sales_invoices si ON si.id = r.invoice_id
+       WHERE r.customer_id = ? ORDER BY r.created_at ASC, r.id ASC`
+  ).all(id);
+  const paddySaleReturns = await db.prepare(
+    `SELECT r.return_no, r.return_type, r.return_qty_kg, r.return_amount, r.refund_mode, r.reason, r.created_at, ps.sale_no
+       FROM paddy_sale_returns r
+       JOIN paddy_sales ps ON ps.id = r.sale_id
+       WHERE r.customer_id = ? ORDER BY r.created_at ASC, r.id ASC`
   ).all(id);
   const payments = await db.prepare(
     `SELECT pay.*, a.name as account_name
@@ -5972,6 +6389,19 @@ app.get("/api/v1/parties/:id/ledger", authenticate, async (req, res) => {
       debit_receivable: Number(pp.paid_amount || 0),
       credit_payable: Number(pp.total_payable || 0)
     });
+  }
+  for (const pr of purchaseReturns) {
+    if (pr.refund_mode === "ADJUST_PAYABLE") {
+      rawEvents.push({
+        date: pr.created_at,
+        sortOrder: 1.5,
+        entry_type: "PADDY_PURCHASE_RETURN",
+        ref_no: pr.return_no,
+        description: `Paddy Purchase Return (${pr.purchase_no})${pr.return_qty_kg > 0 ? ` \xB7 ${pr.return_qty_kg} kg` : ""}${pr.reason ? ` \xB7 ${pr.reason}` : ""}`,
+        debit_receivable: Number(pr.return_amount || 0),
+        credit_payable: 0
+      });
+    }
   }
   for (const si of invoices) {
     rawEvents.push({
@@ -5994,6 +6424,32 @@ app.get("/api/v1/parties/:id/ledger", authenticate, async (req, res) => {
       debit_receivable: Number(ps.total_amount || 0),
       credit_payable: Number(ps.paid_amount || 0)
     });
+  }
+  for (const sr of salesReturns) {
+    if (sr.refund_mode === "ADJUST_RECEIVABLE") {
+      rawEvents.push({
+        date: sr.created_at,
+        sortOrder: 3.4,
+        entry_type: "SALES_RETURN",
+        ref_no: sr.return_no,
+        description: `Sales Return (${sr.invoice_no})${sr.return_qty_kg > 0 ? ` \xB7 ${sr.return_qty_kg} kg` : " \xB7 Bill Adjustment"}${sr.reason ? ` \xB7 ${sr.reason}` : ""}`,
+        debit_receivable: 0,
+        credit_payable: Number(sr.return_amount || 0)
+      });
+    }
+  }
+  for (const psr of paddySaleReturns) {
+    if (psr.refund_mode === "ADJUST_RECEIVABLE") {
+      rawEvents.push({
+        date: psr.created_at,
+        sortOrder: 3.5,
+        entry_type: "PADDY_SALE_RETURN",
+        ref_no: psr.return_no,
+        description: `Direct Paddy Sale Return (${psr.sale_no})${psr.return_qty_kg > 0 ? ` \xB7 ${psr.return_qty_kg} kg` : " \xB7 Bill Adjustment"}${psr.reason ? ` \xB7 ${psr.reason}` : ""}`,
+        debit_receivable: 0,
+        credit_payable: Number(psr.return_amount || 0)
+      });
+    }
   }
   for (const pay of payments) {
     const isReceipt = pay.direction === "RECEIPT";
@@ -6038,36 +6494,45 @@ app.get("/api/v1/parties/:id/ledger", authenticate, async (req, res) => {
     });
   }
   const openBills = [
-    ...purchases.filter((p) => p.payment_status !== "PAID" && p.total_payable - p.paid_amount > 0.01).map((p) => ({
-      bill_type: "PADDY_PURCHASE",
-      bill_id: p.id,
-      bill_no: p.purchase_no,
-      date: p.created_at,
-      total_amount: p.total_payable,
-      paid_amount: p.paid_amount,
-      due_amount: Number((p.total_payable - p.paid_amount).toFixed(2)),
-      payment_status: p.payment_status
-    })),
-    ...invoices.filter((i) => i.payment_status !== "PAID" && i.total_amount - i.paid_amount > 0.01).map((i) => ({
-      bill_type: "SALES_INVOICE",
-      bill_id: i.id,
-      bill_no: i.invoice_no,
-      date: i.created_at,
-      total_amount: i.total_amount,
-      paid_amount: i.paid_amount,
-      due_amount: Number((i.total_amount - i.paid_amount).toFixed(2)),
-      payment_status: i.payment_status
-    })),
-    ...paddySales.filter((s) => s.payment_status !== "PAID" && s.total_amount - s.paid_amount > 0.01).map((s) => ({
-      bill_type: "PADDY_SALE",
-      bill_id: s.id,
-      bill_no: s.sale_no,
-      date: s.created_at,
-      total_amount: s.total_amount,
-      paid_amount: s.paid_amount,
-      due_amount: Number((s.total_amount - s.paid_amount).toFixed(2)),
-      payment_status: s.payment_status
-    }))
+    ...purchases.filter((p) => p.payment_status !== "PAID" && p.total_payable - Number(p.returned_amount || 0) - p.paid_amount > 0.01).map((p) => {
+      const netTotal = Number((p.total_payable - Number(p.returned_amount || 0)).toFixed(2));
+      return {
+        bill_type: "PADDY_PURCHASE",
+        bill_id: p.id,
+        bill_no: p.purchase_no,
+        date: p.created_at,
+        total_amount: netTotal,
+        paid_amount: p.paid_amount,
+        due_amount: Number((netTotal - p.paid_amount).toFixed(2)),
+        payment_status: p.payment_status
+      };
+    }),
+    ...invoices.filter((i) => i.payment_status !== "PAID" && i.total_amount - Number(i.returned_amount || 0) - i.paid_amount > 0.01).map((i) => {
+      const netTotal = Number((i.total_amount - Number(i.returned_amount || 0)).toFixed(2));
+      return {
+        bill_type: "SALES_INVOICE",
+        bill_id: i.id,
+        bill_no: i.invoice_no,
+        date: i.created_at,
+        total_amount: netTotal,
+        paid_amount: i.paid_amount,
+        due_amount: Number((netTotal - i.paid_amount).toFixed(2)),
+        payment_status: i.payment_status
+      };
+    }),
+    ...paddySales.filter((s) => s.payment_status !== "PAID" && s.total_amount - Number(s.returned_amount || 0) - s.paid_amount > 0.01).map((s) => {
+      const netTotal = Number((s.total_amount - Number(s.returned_amount || 0)).toFixed(2));
+      return {
+        bill_type: "PADDY_SALE",
+        bill_id: s.id,
+        bill_no: s.sale_no,
+        date: s.created_at,
+        total_amount: netTotal,
+        paid_amount: s.paid_amount,
+        due_amount: Number((netTotal - s.paid_amount).toFixed(2)),
+        payment_status: s.payment_status
+      };
+    })
   ];
   const curBal = Number(party.current_balance || 0);
   const pType = party.party_type;
@@ -6142,6 +6607,63 @@ app.get("/api/v1/inventory/ledger", authenticate, async (req, res) => {
   const ledger = physicalOnly ? ledgerRaw.map((row) => ({ ...row, unit_cost_per_kg: 0, total_cost: 0 })) : ledgerRaw;
   res.json({ ledger });
 });
+var VALID_PURCHASE_DOC_TYPES = /* @__PURE__ */ new Set(["SCALE_SLIP", "CHALLAN", "MOISTURE_REPORT", "TRUCK_PHOTO", "OTHER"]);
+var VALID_PURCHASE_DOC_MIMES = /* @__PURE__ */ new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf"
+]);
+function normalizeIncomingPurchaseDocuments(raw) {
+  if (raw === void 0 || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    throw new Error("Documents must be an array");
+  }
+  if (raw.length > 10) {
+    throw new Error("Maximum 10 documents can be uploaded in a single batch");
+  }
+  const normalized = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") {
+      throw new Error(`Invalid document entry at index ${i + 1}`);
+    }
+    const obj = item;
+    const rawDocType = String(obj.doc_type || "SCALE_SLIP").trim().toUpperCase();
+    const docType = VALID_PURCHASE_DOC_TYPES.has(rawDocType) ? rawDocType : "OTHER";
+    const rawMime = String(obj.mime_type || "").trim().toLowerCase();
+    if (!VALID_PURCHASE_DOC_MIMES.has(rawMime)) {
+      throw new Error("Only JPG, PNG, WebP, GIF images and PDF documents are allowed");
+    }
+    const dataUrl = String(obj.data_url || "").trim();
+    const prefixMatch = dataUrl.match(/^data:([a-z0-9/+.-]+);base64,([A-Za-z0-9+/=]+)$/i);
+    if (!prefixMatch) {
+      throw new Error("Invalid document file encoding");
+    }
+    const embeddedMime = prefixMatch[1].toLowerCase();
+    if (!VALID_PURCHASE_DOC_MIMES.has(embeddedMime)) {
+      throw new Error("Unsupported document MIME type");
+    }
+    if (dataUrl.length > 48e5) {
+      throw new Error("Each document file must be 3.5 MB or smaller");
+    }
+    const fileName = String(obj.file_name || `document_${i + 1}`).trim().slice(0, 160) || `document_${i + 1}`;
+    const title = String(obj.title || fileName).trim().slice(0, 140) || fileName;
+    const approxBytes = Math.round(prefixMatch[2].length * 3 / 4);
+    const fileSize = Number.isFinite(Number(obj.file_size)) && Number(obj.file_size) > 0 ? Math.round(Number(obj.file_size)) : approxBytes;
+    normalized.push({
+      doc_type: docType,
+      title,
+      file_name: fileName,
+      mime_type: embeddedMime,
+      file_size: fileSize,
+      data_url: dataUrl
+    });
+  }
+  return normalized;
+}
 app.get("/api/v1/paddy-purchases", authenticate, async (req, res) => {
   const physicalOnly = isPhysicalOnlyUser(req.user);
   const purchasesRaw = await db.prepare(
@@ -6208,6 +6730,21 @@ app.get("/api/v1/paddy-purchases", authenticate, async (req, res) => {
     if (ci.chatal_batch_id) cur.batchIds.add(Number(ci.chatal_batch_id));
     chatalByPurchase.set(pid, cur);
   }
+  const docMetaRows = await db.prepare(
+    `SELECT d.id, d.purchase_id, d.doc_type, d.title, d.file_name, d.mime_type, d.file_size, d.created_by, d.created_at,
+              e.full_name as created_by_name
+       FROM paddy_purchase_documents d
+       LEFT JOIN employees e ON e.id = d.created_by
+       ORDER BY d.id ASC`
+  ).all();
+  const docsByPurchase = /* @__PURE__ */ new Map();
+  for (const dm of docMetaRows) {
+    const pid = Number(dm.purchase_id);
+    if (!pid) continue;
+    const list = docsByPurchase.get(pid) || [];
+    list.push(dm);
+    docsByPurchase.set(pid, list);
+  }
   const purchases = purchasesRaw.map((p) => {
     const pid = Number(p.id);
     let splits = [];
@@ -6246,10 +6783,13 @@ app.get("/api/v1/paddy-purchases", authenticate, async (req, res) => {
         pendingOutputBags += Number(dr.lot_remaining_bags || outBags);
       }
     }
+    const purchaseDocs = docsByPurchase.get(pid) || [];
     const row = {
       ...p,
       splits,
       return_logs: returnsByPurchase.get(pid) || [],
+      documents: purchaseDocs,
+      document_count: purchaseDocs.length,
       drying_logs: dryLogs,
       drying_summary: {
         drying_batch_count: dryLogs.length,
@@ -6273,6 +6813,13 @@ app.get("/api/v1/paddy-purchases", authenticate, async (req, res) => {
 app.post("/api/v1/paddy-purchases", authenticate, requirePermission("paddy.purchase.create"), async (req, res) => {
   const physicalOnly = isPhysicalOnlyUser(req.user);
   const body = req.body;
+  let incomingDocuments = [];
+  try {
+    incomingDocuments = normalizeIncomingPurchaseDocuments(body.documents);
+  } catch (docErr) {
+    res.status(400).json({ error: docErr.message });
+    return;
+  }
   const clientUuid = body.client_uuid || crypto4.randomUUID();
   const idem = await checkIdempotency(clientUuid);
   if (idem.duplicate) {
@@ -6524,6 +7071,38 @@ app.post("/api/v1/paddy-purchases", authenticate, requirePermission("paddy.purch
         },
         deviceType: body.client_type || "WEB_PWA"
       });
+      const insertedDocs = [];
+      if (incomingDocuments.length > 0) {
+        const insDoc = db.prepare(
+          `INSERT INTO paddy_purchase_documents (
+            purchase_id, doc_type, title, file_name, mime_type, file_size, data_url, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const doc of incomingDocuments) {
+          const docRes = await insDoc.run(
+            purchaseId,
+            doc.doc_type,
+            doc.title,
+            doc.file_name,
+            doc.mime_type,
+            doc.file_size,
+            doc.data_url,
+            req.user.id
+          );
+          insertedDocs.push({
+            id: Number(docRes.lastInsertRowid),
+            purchase_id: purchaseId,
+            doc_type: doc.doc_type,
+            title: doc.title,
+            file_name: doc.file_name,
+            mime_type: doc.mime_type,
+            file_size: doc.file_size,
+            created_by: req.user.id,
+            created_by_name: req.user.full_name,
+            created_at: (/* @__PURE__ */ new Date()).toISOString()
+          });
+        }
+      }
       const created = await db.prepare(
         `SELECT p.*, pt.name as supplier_name, pt.phone as supplier_phone, w.name as warehouse_name, i.name as item_name
            FROM paddy_purchases p
@@ -6534,7 +7113,7 @@ app.post("/api/v1/paddy-purchases", authenticate, requirePermission("paddy.purch
       ).get(purchaseId);
       const responseObj = {
         status: "SYNCED",
-        purchase: { ...created, splits: computedSplits, return_logs: [] },
+        purchase: { ...created, splits: computedSplits, return_logs: [], documents: insertedDocs, document_count: insertedDocs.length },
         lot: primaryLot,
         split_lots: splitLots
       };
@@ -6695,6 +7274,106 @@ app.put("/api/v1/paddy-purchases/:id/price", authenticate, async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+app.get("/api/v1/paddy-purchases/:id/documents", authenticate, async (req, res) => {
+  const purchaseId = Number(req.params.id);
+  const purchase = await db.prepare("SELECT id, purchase_no FROM paddy_purchases WHERE id = ?").get(purchaseId);
+  if (!purchase) {
+    res.status(404).json({ error: "Paddy purchase record not found" });
+    return;
+  }
+  const documents = await db.prepare(
+    `SELECT d.*, e.full_name as created_by_name
+       FROM paddy_purchase_documents d
+       LEFT JOIN employees e ON e.id = d.created_by
+       WHERE d.purchase_id = ?
+       ORDER BY d.id ASC`
+  ).all(purchaseId);
+  res.json({ purchase_id: purchaseId, purchase_no: purchase.purchase_no, documents });
+});
+app.post("/api/v1/paddy-purchases/:id/documents", authenticate, requirePermission("paddy.purchase.create"), async (req, res) => {
+  const purchaseId = Number(req.params.id);
+  const purchase = await db.prepare("SELECT id, purchase_no FROM paddy_purchases WHERE id = ?").get(purchaseId);
+  if (!purchase) {
+    res.status(404).json({ error: "Paddy purchase record not found" });
+    return;
+  }
+  let incoming = [];
+  try {
+    const body = req.body;
+    incoming = normalizeIncomingPurchaseDocuments(body?.documents);
+  } catch (docErr) {
+    res.status(400).json({ error: docErr.message });
+    return;
+  }
+  if (incoming.length === 0) {
+    res.status(400).json({ error: "Please select at least one document to upload" });
+    return;
+  }
+  const existingCountRow = await db.prepare("SELECT COUNT(*) as c FROM paddy_purchase_documents WHERE purchase_id = ?").get(purchaseId);
+  if (Number(existingCountRow?.c || 0) + incoming.length > 20) {
+    res.status(400).json({ error: "Maximum 20 documents allowed per paddy purchase" });
+    return;
+  }
+  const documents = await db.transaction(async () => {
+    const insDoc = db.prepare(
+      `INSERT INTO paddy_purchase_documents (
+        purchase_id, doc_type, title, file_name, mime_type, file_size, data_url, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const doc of incoming) {
+      await insDoc.run(
+        purchaseId,
+        doc.doc_type,
+        doc.title,
+        doc.file_name,
+        doc.mime_type,
+        doc.file_size,
+        doc.data_url,
+        req.user.id
+      );
+    }
+    await writeAuditLog({
+      employeeId: req.user.id,
+      employeeName: req.user.full_name,
+      action: "PADDY_PURCHASE_DOCUMENTS_ADDED",
+      entityType: "PADDY_PURCHASE",
+      entityId: purchase.purchase_no,
+      afterObj: { added_count: incoming.length, titles: incoming.map((d) => d.title) }
+    });
+    return db.prepare(
+      `SELECT d.*, e.full_name as created_by_name
+         FROM paddy_purchase_documents d
+         LEFT JOIN employees e ON e.id = d.created_by
+         WHERE d.purchase_id = ?
+         ORDER BY d.id ASC`
+    ).all(purchaseId);
+  });
+  res.status(201).json({ purchase_id: purchaseId, documents });
+});
+app.delete("/api/v1/paddy-purchases/:id/documents/:docId", authenticate, requirePermission("paddy.purchase.create"), async (req, res) => {
+  const purchaseId = Number(req.params.id);
+  const docId = Number(req.params.docId);
+  const existing = await db.prepare(
+    `SELECT d.id, d.title, p.purchase_no
+       FROM paddy_purchase_documents d
+       JOIN paddy_purchases p ON p.id = d.purchase_id
+       WHERE d.id = ? AND d.purchase_id = ?`
+  ).get(docId, purchaseId);
+  if (!existing) {
+    res.status(404).json({ error: "Document not found for this paddy purchase" });
+    return;
+  }
+  await db.prepare("DELETE FROM paddy_purchase_documents WHERE id = ? AND purchase_id = ?").run(docId, purchaseId);
+  await writeAuditLog({
+    employeeId: req.user.id,
+    employeeName: req.user.full_name,
+    action: "PADDY_PURCHASE_DOCUMENT_DELETED",
+    entityType: "PADDY_PURCHASE",
+    entityId: existing.purchase_no,
+    afterObj: { deleted_doc_id: docId, title: existing.title }
+  });
+  res.json({ deleted: true, id: docId });
 });
 app.post("/api/v1/paddy-purchases/:id/return", authenticate, requirePermission("paddy.purchase.create"), async (req, res) => {
   if (rejectPhysicalOnlyUser(req, res)) return;
@@ -7106,7 +7785,32 @@ app.get("/api/v1/paddy-sales", authenticate, async (req, res) => {
        JOIN items i ON i.id = ps.item_id
        ORDER BY ps.id DESC`
   ).all();
-  res.json({ sales });
+  const returnsRaw = await db.prepare(
+    `SELECT r.*, ps.sale_no, pt.name as customer_name, i.name as item_name, w.name as warehouse_name,
+              a.name as account_name, emp.full_name as created_by_name
+       FROM paddy_sale_returns r
+       JOIN paddy_sales ps ON ps.id = r.sale_id
+       JOIN parties pt ON pt.id = r.customer_id
+       JOIN items i ON i.id = r.item_id
+       LEFT JOIN warehouses w ON w.id = r.warehouse_id
+       LEFT JOIN accounts a ON a.id = r.account_id
+       LEFT JOIN employees emp ON emp.id = r.created_by
+       ORDER BY r.id DESC`
+  ).all();
+  const returnsBySale = /* @__PURE__ */ new Map();
+  for (const r of returnsRaw) {
+    const sid = Number(r.sale_id);
+    if (!returnsBySale.has(sid)) returnsBySale.set(sid, []);
+    returnsBySale.get(sid).push(r);
+  }
+  res.json({
+    sales: sales.map((s) => ({
+      ...s,
+      returned_qty_kg: Number(s.returned_qty_kg || 0),
+      returned_amount: Number(s.returned_amount || 0),
+      return_logs: returnsBySale.get(Number(s.id)) || []
+    }))
+  });
 });
 app.post("/api/v1/paddy-sales", authenticate, requirePermission("paddy.sale.create"), async (req, res) => {
   const body = req.body;
@@ -7315,6 +8019,204 @@ app.post("/api/v1/paddy-sales", authenticate, requirePermission("paddy.sale.crea
       res.status(409).json({ error: err.message, code: "INSUFFICIENT_STOCK" });
       return;
     }
+    res.status(400).json({ error: err.message });
+  }
+});
+app.post("/api/v1/paddy-sales/:id/return", authenticate, requirePermission("paddy.sale.create"), async (req, res) => {
+  if (rejectPhysicalOnlyUser(req, res)) return;
+  const saleId = Number(req.params.id);
+  const body = req.body;
+  const clientUuid = body.client_uuid || crypto4.randomUUID();
+  const idem = await checkIdempotency(clientUuid);
+  if (idem.duplicate) {
+    res.status(200).json(idem.cachedResponse);
+    return;
+  }
+  const returnType = body.return_type === "FINANCIAL_ADJUSTMENT" ? "FINANCIAL_ADJUSTMENT" : "PHYSICAL_RETURN";
+  const returnQtyKg = returnType === "FINANCIAL_ADJUSTMENT" ? 0 : Math.max(0, Number(body.return_qty_kg || 0));
+  if (returnType === "PHYSICAL_RETURN" && (!Number.isFinite(returnQtyKg) || returnQtyKg <= 0)) {
+    res.status(400).json({ error: "Return quantity (kg) must be greater than zero" });
+    return;
+  }
+  try {
+    const result = await db.transaction(async () => {
+      const sale = await db.prepare(
+        `SELECT ps.*, pt.name as customer_name, w.name as warehouse_name, i.name as item_name
+           FROM paddy_sales ps
+           JOIN parties pt ON pt.id = ps.customer_id
+           JOIN warehouses w ON w.id = ps.warehouse_id
+           JOIN items i ON i.id = ps.item_id
+           WHERE ps.id = ?`
+      ).get(saleId);
+      if (!sale) throw new Error("Direct paddy sale record not found");
+      const maxReturnableQty = Math.max(0, Number((Number(sale.qty_kg) - Number(sale.returned_qty_kg || 0)).toFixed(3)));
+      if (returnType === "PHYSICAL_RETURN" && returnQtyKg > maxReturnableQty + 0.01) {
+        throw new Error(
+          `Cannot return ${returnQtyKg.toFixed(2)} kg \u2014 only ${maxReturnableQty.toFixed(2)} kg remains returnable on ${sale.sale_no}`
+        );
+      }
+      const maxReturnableAmt = Math.max(0, Number((Number(sale.total_amount) - Number(sale.returned_amount || 0)).toFixed(2)));
+      const proportionalAmt = returnQtyKg > 0 && Number(sale.qty_kg) > 0 ? Number((returnQtyKg / Number(sale.qty_kg) * Number(sale.total_amount)).toFixed(2)) : 0;
+      const returnAmount = body.return_amount && Number(body.return_amount) > 0 ? Math.min(maxReturnableAmt, Number(Number(body.return_amount).toFixed(2))) : Math.min(maxReturnableAmt, proportionalAmt);
+      if (returnAmount <= 0) {
+        throw new Error("Return / adjustment amount must be greater than zero (or exceeds remaining sale value)");
+      }
+      const juteRet = Math.max(0, Math.round(Number(body.return_jute_bags || 0)));
+      const plasticRet = Math.max(0, Math.round(Number(body.return_plastic_bags || 0)));
+      const explicitTotalRet = Math.max(0, Math.round(Number(body.return_bags || 0)));
+      const returnBags = returnType === "FINANCIAL_ADJUSTMENT" ? 0 : juteRet + plasticRet > 0 ? juteRet + plasticRet : explicitTotalRet;
+      const finalJuteRet = juteRet + plasticRet > 0 ? juteRet : returnBags;
+      const finalPlasticRet = juteRet + plasticRet > 0 ? plasticRet : 0;
+      const refundMode = body.refund_mode === "CASH_REFUND" ? "CASH_REFUND" : "ADJUST_RECEIVABLE";
+      let accRow;
+      if (refundMode === "CASH_REFUND") {
+        accRow = body.account_id ? await db.prepare("SELECT id, account_code, name FROM accounts WHERE id = ?").get(Number(body.account_id)) : await db.prepare("SELECT id, account_code, name FROM accounts WHERE account_code = '1001' LIMIT 1").get();
+        if (!accRow) throw new Error("Refund account not found");
+      }
+      const cogsReversal = returnType === "PHYSICAL_RETURN" && Number(sale.qty_kg) > 0 && Number(sale.cogs_amount || 0) > 0 ? Number((returnQtyKg / Number(sale.qty_kg) * Number(sale.cogs_amount)).toFixed(2)) : 0;
+      const retSeq = (await db.prepare("SELECT COALESCE(MAX(id), 0) + 1 as nextId FROM paddy_sale_returns").get()).nextId;
+      const returnNo = `PSR-2026-${String(retSeq).padStart(4, "0")}`;
+      const retIns = await db.prepare(
+        `INSERT INTO paddy_sale_returns (
+            client_uuid, return_no, sale_id, customer_id, item_id, warehouse_id,
+            return_type, return_qty_kg, return_bags, return_jute_bags, return_plastic_bags,
+            return_amount, cogs_reversed, refund_mode, account_id, reason, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        clientUuid,
+        returnNo,
+        saleId,
+        sale.customer_id,
+        sale.item_id,
+        sale.warehouse_id,
+        returnType,
+        returnQtyKg,
+        returnBags,
+        finalJuteRet,
+        finalPlasticRet,
+        returnAmount,
+        cogsReversal,
+        refundMode,
+        accRow?.id ?? null,
+        String(body.reason || "").trim(),
+        req.user.id
+      );
+      const returnId = Number(retIns.lastInsertRowid);
+      if (returnType === "PHYSICAL_RETURN" && returnQtyKg > 0) {
+        let restoredToOriginal = false;
+        if (sale.source_lot_id) {
+          const origLot = await db.prepare("SELECT id, warehouse_id, weight_pending, unit_cost_per_kg FROM inventory_lots WHERE id = ?").get(sale.source_lot_id);
+          if (origLot && Number(origLot.weight_pending || 0) === 0) {
+            await db.prepare(
+              `UPDATE inventory_lots
+                 SET remaining_qty_kg = remaining_qty_kg + ?,
+                     remaining_bags = remaining_bags + ?,
+                     version = version + 1
+                 WHERE id = ?`
+            ).run(returnQtyKg, returnBags, origLot.id);
+            await db.prepare(
+              `INSERT INTO stock_ledger (
+                  item_id, warehouse_id, lot_id, movement_type, qty_change_kg, bag_change,
+                  unit_cost, total_cost, reference_type, reference_id, created_by
+                ) VALUES (?, ?, ?, 'PADDY_SALE_RETURN', ?, ?, ?, ?, 'PADDY_SALE_RETURN', ?, ?)`
+            ).run(
+              sale.item_id,
+              origLot.warehouse_id,
+              origLot.id,
+              returnQtyKg,
+              returnBags,
+              Number(origLot.unit_cost_per_kg || 0),
+              cogsReversal,
+              returnId,
+              req.user.id
+            );
+            restoredToOriginal = true;
+          }
+        }
+        if (!restoredToOriginal) {
+          await createInventoryLot({
+            prefix: "LOT-PRET",
+            itemId: sale.item_id,
+            warehouseId: sale.warehouse_id,
+            qtyKg: returnQtyKg,
+            bagCount: returnBags,
+            unitCostPerKg: returnQtyKg > 0 ? Number((cogsReversal / returnQtyKg).toFixed(4)) : 0,
+            sourceType: "PADDY_SALE_RETURN",
+            sourceId: returnId,
+            employeeId: req.user.id,
+            movementType: "PADDY_SALE_RETURN",
+            moisturePct: Number(sale.moisture_pct || 14)
+          });
+        }
+      }
+      const nextReturnedQty = Number((Number(sale.returned_qty_kg || 0) + returnQtyKg).toFixed(3));
+      const nextReturnedAmt = Number((Number(sale.returned_amount || 0) + returnAmount).toFixed(2));
+      const netTotalAfter = Math.max(0, Number((Number(sale.total_amount) - nextReturnedAmt).toFixed(2)));
+      const nextStatus = Number(sale.paid_amount || 0) >= netTotalAfter - 0.01 ? "PAID" : Number(sale.paid_amount || 0) > 0 ? "PARTIAL" : "UNPAID";
+      await db.prepare("UPDATE paddy_sales SET returned_qty_kg = ?, returned_amount = ?, payment_status = ? WHERE id = ?").run(nextReturnedQty, nextReturnedAmt, nextStatus, saleId);
+      if (refundMode === "ADJUST_RECEIVABLE") {
+        await db.prepare("UPDATE parties SET current_balance = current_balance - ? WHERE id = ?").run(returnAmount, sale.customer_id);
+      }
+      const jeLines = [
+        { accountCode: "4002", debit: returnAmount, credit: 0 },
+        {
+          accountCode: refundMode === "CASH_REFUND" && accRow ? accRow.account_code : "1100",
+          debit: 0,
+          credit: returnAmount,
+          partyId: refundMode === "ADJUST_RECEIVABLE" ? sale.customer_id : null
+        }
+      ];
+      if (returnType === "PHYSICAL_RETURN" && cogsReversal > 0) {
+        jeLines.push({ accountCode: "1200", debit: cogsReversal, credit: 0 });
+        jeLines.push({ accountCode: "5001", debit: 0, credit: cogsReversal });
+      }
+      await postJournalEntry({
+        description: returnType === "FINANCIAL_ADJUSTMENT" ? `Paddy Sale Adjustment ${returnNo} against ${sale.sale_no} (\u09F3${returnAmount})` : `Paddy Sale Return ${returnNo} against ${sale.sale_no} (${returnQtyKg} kg)`,
+        referenceType: "PADDY_SALE_RETURN",
+        referenceId: returnId,
+        employeeId: req.user.id,
+        lines: jeLines
+      });
+      await writeAuditLog({
+        employeeId: req.user.id,
+        employeeName: req.user.full_name,
+        action: "PADDY_SALE_RETURNED",
+        entityType: "PADDY_SALE_RETURN",
+        entityId: returnNo,
+        afterObj: {
+          sale_no: sale.sale_no,
+          return_type: returnType,
+          return_qty_kg: returnQtyKg,
+          return_amount: returnAmount,
+          refund_mode: refundMode
+        }
+      });
+      const returnRecord = await db.prepare(
+        `SELECT r.*, ps.sale_no, pt.name as customer_name, i.name as item_name, w.name as warehouse_name,
+                  a.name as account_name, emp.full_name as created_by_name
+           FROM paddy_sale_returns r
+           JOIN paddy_sales ps ON ps.id = r.sale_id
+           JOIN parties pt ON pt.id = r.customer_id
+           JOIN items i ON i.id = r.item_id
+           LEFT JOIN warehouses w ON w.id = r.warehouse_id
+           LEFT JOIN accounts a ON a.id = r.account_id
+           LEFT JOIN employees emp ON emp.id = r.created_by
+           WHERE r.id = ?`
+      ).get(returnId);
+      const responseObj = { status: "SYNCED", return_record: returnRecord };
+      await recordSyncLog({
+        clientUuid,
+        deviceId: "WEB-BROWSER",
+        clientType: "WEB_PWA",
+        endpoint: `/api/v1/paddy-sales/${saleId}/return`,
+        status: "SYNCED",
+        responseObj,
+        employeeId: req.user.id
+      });
+      return responseObj;
+    })();
+    res.status(201).json(result);
+  } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
@@ -9802,11 +10704,58 @@ app.get("/api/v1/sales-invoices", authenticate, async (req, res) => {
      JOIN warehouses w ON w.id = sii.warehouse_id
      WHERE sii.invoice_id = ?`
   );
+  const returnsRaw = await db.prepare(
+    `SELECT r.*, r.total_qty_kg as return_qty_kg, r.total_bags as return_bags,
+              si.invoice_no, pt.name as customer_name,
+              a.name as account_name, emp.full_name as created_by_name
+       FROM sales_returns r
+       JOIN sales_invoices si ON si.id = r.invoice_id
+       JOIN parties pt ON pt.id = r.customer_id
+       LEFT JOIN accounts a ON a.id = r.account_id
+       LEFT JOIN employees emp ON emp.id = r.created_by
+       ORDER BY r.id DESC`
+  ).all();
+  const returnsByInv = /* @__PURE__ */ new Map();
+  const returnedByLineId = /* @__PURE__ */ new Map();
+  for (const r of returnsRaw) {
+    let parsedItems = [];
+    try {
+      const raw = typeof r.items_json === "string" ? JSON.parse(r.items_json) : [];
+      if (Array.isArray(raw)) parsedItems = raw;
+    } catch {
+      parsedItems = [];
+    }
+    for (const it of parsedItems) {
+      const lid = Number(it.invoice_item_id || 0);
+      if (lid > 0) {
+        const cur = returnedByLineId.get(lid) || { qty: 0, bags: 0 };
+        cur.qty = Number((cur.qty + Number(it.return_qty_kg || 0)).toFixed(3));
+        cur.bags = Math.round(cur.bags + Number(it.return_bags || 0));
+        returnedByLineId.set(lid, cur);
+      }
+    }
+    const iid = Number(r.invoice_id);
+    if (!returnsByInv.has(iid)) returnsByInv.set(iid, []);
+    returnsByInv.get(iid).push({ ...r, items: parsedItems });
+  }
   const enrichedInvoices = await Promise.all(
-    invoices.map(async (inv) => ({
-      ...inv,
-      items: await getLines.all(inv.id)
-    }))
+    invoices.map(async (inv) => {
+      const lines = await getLines.all(inv.id);
+      return {
+        ...inv,
+        returned_qty_kg: Number(inv.returned_qty_kg || 0),
+        returned_amount: Number(inv.returned_amount || 0),
+        return_logs: returnsByInv.get(Number(inv.id)) || [],
+        items: lines.map((l) => {
+          const retInfo = returnedByLineId.get(Number(l.id));
+          return {
+            ...l,
+            returned_qty_kg: retInfo?.qty ?? 0,
+            returned_bags: retInfo?.bags ?? 0
+          };
+        })
+      };
+    })
   );
   res.json({
     invoices: enrichedInvoices
@@ -10021,6 +10970,357 @@ app.post("/api/v1/sales-invoices", authenticate, requirePermission("rice.sale.cr
     }
     res.status(400).json({ error: err.message });
   }
+});
+app.post("/api/v1/sales-invoices/:id/return", authenticate, requirePermission("rice.sale.create"), async (req, res) => {
+  if (rejectPhysicalOnlyUser(req, res)) return;
+  const invoiceId = Number(req.params.id);
+  const body = req.body;
+  const clientUuid = body.client_uuid || crypto4.randomUUID();
+  const idem = await checkIdempotency(clientUuid);
+  if (idem.duplicate) {
+    res.status(200).json(idem.cachedResponse);
+    return;
+  }
+  const returnType = body.return_type === "FINANCIAL_ADJUSTMENT" ? "FINANCIAL_ADJUSTMENT" : "PHYSICAL_RETURN";
+  try {
+    const result = await db.transaction(async () => {
+      const inv = await db.prepare(
+        `SELECT s.*, pt.name as customer_name
+           FROM sales_invoices s
+           JOIN parties pt ON pt.id = s.customer_id
+           WHERE s.id = ?`
+      ).get(invoiceId);
+      if (!inv) throw new Error("Sales invoice not found");
+      const invLines = await db.prepare(
+        `SELECT sii.*, i.name as item_name, w.name as warehouse_name
+           FROM sales_invoice_items sii
+           JOIN items i ON i.id = sii.item_id
+           JOIN warehouses w ON w.id = sii.warehouse_id
+           WHERE sii.invoice_id = ?
+           ORDER BY sii.id ASC`
+      ).all(invoiceId);
+      const prevReturns = await db.prepare("SELECT items_json FROM sales_returns WHERE invoice_id = ?").all(invoiceId);
+      const prevReturnedByLine = /* @__PURE__ */ new Map();
+      for (const pr of prevReturns) {
+        try {
+          const arr = JSON.parse(pr.items_json || "[]");
+          if (Array.isArray(arr)) {
+            for (const row of arr) {
+              const lid = Number(row.invoice_item_id || 0);
+              if (lid > 0) {
+                const cur = prevReturnedByLine.get(lid) || { qty: 0, bags: 0 };
+                cur.qty = Number((cur.qty + Number(row.return_qty_kg || 0)).toFixed(3));
+                cur.bags = Math.round(cur.bags + Number(row.return_bags || 0));
+                prevReturnedByLine.set(lid, cur);
+              }
+            }
+          }
+        } catch {
+        }
+      }
+      const maxReturnableAmt = Math.max(0, Number((Number(inv.total_amount) - Number(inv.returned_amount || 0)).toFixed(2)));
+      if (maxReturnableAmt <= 9e-3) {
+        throw new Error(`Invoice ${inv.invoice_no} has already been fully returned/adjusted`);
+      }
+      const lineById = new Map(invLines.map((l) => [l.id, l]));
+      const invoiceScaleFactor = Number(inv.subtotal_amount || 0) > 0 ? Number(inv.total_amount) / Number(inv.subtotal_amount) : 1;
+      const returnItems = [];
+      if (returnType === "PHYSICAL_RETURN") {
+        const reqItems = Array.isArray(body.items) ? body.items : [];
+        for (const reqLine of reqItems) {
+          const line = lineById.get(Number(reqLine.invoice_item_id));
+          if (!line) continue;
+          const prev = prevReturnedByLine.get(line.id) || { qty: 0, bags: 0 };
+          const maxLineQty = Math.max(0, Number((Number(line.qty_kg) - prev.qty).toFixed(3)));
+          const packKg = Number(line.pack_size_kg || 0) || (line.bag_count > 0 ? line.qty_kg / line.bag_count : 50);
+          const reqBags = Math.max(0, Math.round(Number(reqLine.return_bags || 0)));
+          const reqQty = Number(reqLine.return_qty_kg || 0) > 0 ? Number(Number(reqLine.return_qty_kg).toFixed(3)) : Number((reqBags * packKg).toFixed(3));
+          if (reqQty <= 0) continue;
+          if (reqQty > maxLineQty + 0.01) {
+            throw new Error(
+              `Cannot return ${reqQty.toFixed(2)} kg of ${line.item_name} \u2014 only ${maxLineQty.toFixed(2)} kg remains returnable`
+            );
+          }
+          const ratio = Number(line.qty_kg) > 0 ? Math.min(1, reqQty / Number(line.qty_kg)) : 0;
+          const computedLineAmt = Number((Number(line.line_total) * ratio * invoiceScaleFactor).toFixed(2));
+          const lineAmt = reqLine.return_amount && Number(reqLine.return_amount) > 0 ? Number(Number(reqLine.return_amount).toFixed(2)) : computedLineAmt;
+          const lineCogsRev = Number((Number(line.line_cogs || 0) * ratio).toFixed(2));
+          returnItems.push({
+            invoice_item_id: line.id,
+            item_id: line.item_id,
+            item_name: line.item_name,
+            warehouse_id: line.warehouse_id,
+            warehouse_name: line.warehouse_name,
+            return_bags: reqBags,
+            return_qty_kg: reqQty,
+            return_amount: lineAmt,
+            cogs_reversed: lineCogsRev
+          });
+        }
+        if (returnItems.length === 0) {
+          throw new Error("Select at least one invoice item with return quantity > 0");
+        }
+      }
+      const sumLineReturnAmt = Number(returnItems.reduce((s, it) => s + it.return_amount, 0).toFixed(2));
+      const returnAmount = body.return_amount && Number(body.return_amount) > 0 ? Math.min(maxReturnableAmt, Number(Number(body.return_amount).toFixed(2))) : Math.min(maxReturnableAmt, sumLineReturnAmt);
+      if (returnAmount <= 0) {
+        throw new Error("Return / adjustment amount must be greater than zero");
+      }
+      const returnQtyKg = Number(returnItems.reduce((s, it) => s + it.return_qty_kg, 0).toFixed(3));
+      const returnBags = Math.round(returnItems.reduce((s, it) => s + it.return_bags, 0));
+      const totalCogsReversed = Number(returnItems.reduce((s, it) => s + it.cogs_reversed, 0).toFixed(2));
+      const refundMode = body.refund_mode === "CASH_REFUND" ? "CASH_REFUND" : "ADJUST_RECEIVABLE";
+      let accRow;
+      if (refundMode === "CASH_REFUND") {
+        accRow = body.account_id ? await db.prepare("SELECT id, account_code, name FROM accounts WHERE id = ?").get(Number(body.account_id)) : await db.prepare("SELECT id, account_code, name FROM accounts WHERE account_code = '1001' LIMIT 1").get();
+        if (!accRow) throw new Error("Refund account not found");
+      }
+      const retSeq = (await db.prepare("SELECT COALESCE(MAX(id), 0) + 1 as nextId FROM sales_returns").get()).nextId;
+      const returnNo = `SRT-2026-${String(retSeq).padStart(4, "0")}`;
+      const retIns = await db.prepare(
+        `INSERT INTO sales_returns (
+            client_uuid, return_no, invoice_id, customer_id, return_type,
+            total_qty_kg, total_bags, return_amount, cogs_reversed,
+            refund_mode, account_id, items_json, reason, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        clientUuid,
+        returnNo,
+        invoiceId,
+        inv.customer_id,
+        returnType,
+        returnQtyKg,
+        returnBags,
+        returnAmount,
+        totalCogsReversed,
+        refundMode,
+        accRow?.id ?? null,
+        JSON.stringify(returnItems),
+        String(body.reason || "").trim(),
+        req.user.id
+      );
+      const returnId = Number(retIns.lastInsertRowid);
+      if (returnType === "PHYSICAL_RETURN") {
+        for (const it of returnItems) {
+          const line = lineById.get(it.invoice_item_id);
+          const allocs = await db.prepare(
+            `SELECT sila.lot_id, sila.qty_kg, sila.bag_count, sila.cost_per_kg,
+                      il.warehouse_id, il.weight_pending
+               FROM sales_invoice_lot_allocations sila
+               JOIN inventory_lots il ON il.id = sila.lot_id
+               WHERE sila.invoice_item_id = ?
+               ORDER BY sila.id DESC`
+          ).all(it.invoice_item_id);
+          let remQty = it.return_qty_kg;
+          let remBags = it.return_bags;
+          for (const alloc of allocs) {
+            if (remQty <= 1e-4) break;
+            if (Number(alloc.weight_pending || 0) !== 0) continue;
+            const restoreQty = Math.min(remQty, Number(alloc.qty_kg || remQty));
+            const restoreBags = remBags > 0 ? Math.min(remBags, Number(alloc.bag_count || remBags)) : 0;
+            const unitCost = Number(alloc.cost_per_kg || (it.return_qty_kg > 0 ? it.cogs_reversed / it.return_qty_kg : 0));
+            await db.prepare(
+              `UPDATE inventory_lots
+                 SET remaining_qty_kg = remaining_qty_kg + ?,
+                     remaining_bags = remaining_bags + ?,
+                     version = version + 1
+                 WHERE id = ?`
+            ).run(restoreQty, restoreBags, alloc.lot_id);
+            await db.prepare(
+              `INSERT INTO stock_ledger (
+                  item_id, warehouse_id, lot_id, movement_type, qty_change_kg, bag_change,
+                  unit_cost, total_cost, reference_type, reference_id, created_by
+                ) VALUES (?, ?, ?, 'SALES_RETURN', ?, ?, ?, ?, 'SALES_RETURN', ?, ?)`
+            ).run(
+              it.item_id,
+              alloc.warehouse_id,
+              alloc.lot_id,
+              restoreQty,
+              restoreBags,
+              unitCost,
+              Number((restoreQty * unitCost).toFixed(2)),
+              returnId,
+              req.user.id
+            );
+            remQty = Number((remQty - restoreQty).toFixed(3));
+            remBags = Math.max(0, remBags - restoreBags);
+          }
+          if (remQty > 1e-4) {
+            const unitCost = it.return_qty_kg > 0 ? Number((it.cogs_reversed / it.return_qty_kg).toFixed(4)) : 0;
+            await createInventoryLot({
+              prefix: "LOT-SRET",
+              itemId: it.item_id,
+              warehouseId: it.warehouse_id,
+              qtyKg: remQty,
+              bagCount: remBags,
+              packSizeKg: Number(line.pack_size_kg || 50) || 50,
+              unitCostPerKg: unitCost,
+              sourceType: "SALES_RETURN",
+              sourceId: returnId,
+              employeeId: req.user.id,
+              movementType: "SALES_RETURN"
+            });
+          }
+        }
+      }
+      const nextReturnedQty = Number((Number(inv.returned_qty_kg || 0) + returnQtyKg).toFixed(3));
+      const nextReturnedAmt = Number((Number(inv.returned_amount || 0) + returnAmount).toFixed(2));
+      const netTotalAfter = Math.max(0, Number((Number(inv.total_amount) - nextReturnedAmt).toFixed(2)));
+      const nextStatus = Number(inv.paid_amount || 0) >= netTotalAfter - 0.01 ? "PAID" : Number(inv.paid_amount || 0) > 0 ? "PARTIAL" : "UNPAID";
+      await db.prepare("UPDATE sales_invoices SET returned_qty_kg = ?, returned_amount = ?, payment_status = ? WHERE id = ?").run(nextReturnedQty, nextReturnedAmt, nextStatus, invoiceId);
+      if (refundMode === "ADJUST_RECEIVABLE") {
+        await db.prepare("UPDATE parties SET current_balance = current_balance - ? WHERE id = ?").run(returnAmount, inv.customer_id);
+      }
+      const jeLines = [
+        { accountCode: "4001", debit: returnAmount, credit: 0 },
+        {
+          accountCode: refundMode === "CASH_REFUND" && accRow ? accRow.account_code : "1100",
+          debit: 0,
+          credit: returnAmount,
+          partyId: refundMode === "ADJUST_RECEIVABLE" ? inv.customer_id : null
+        }
+      ];
+      if (returnType === "PHYSICAL_RETURN" && totalCogsReversed > 0) {
+        jeLines.push({ accountCode: "1200", debit: totalCogsReversed, credit: 0 });
+        jeLines.push({ accountCode: "5001", debit: 0, credit: totalCogsReversed });
+      }
+      await postJournalEntry({
+        description: returnType === "FINANCIAL_ADJUSTMENT" ? `Sales Invoice Adjustment ${returnNo} against ${inv.invoice_no} (\u09F3${returnAmount})` : `Sales Return ${returnNo} against ${inv.invoice_no} (${returnQtyKg} kg)`,
+        referenceType: "SALES_RETURN",
+        referenceId: returnId,
+        employeeId: req.user.id,
+        lines: jeLines
+      });
+      await writeAuditLog({
+        employeeId: req.user.id,
+        employeeName: req.user.full_name,
+        action: "SALES_INVOICE_RETURNED",
+        entityType: "SALES_RETURN",
+        entityId: returnNo,
+        afterObj: {
+          invoice_no: inv.invoice_no,
+          return_type: returnType,
+          return_qty_kg: returnQtyKg,
+          return_amount: returnAmount,
+          refund_mode: refundMode
+        }
+      });
+      const retRow = await db.prepare(
+        `SELECT r.*, r.total_qty_kg as return_qty_kg, r.total_bags as return_bags,
+                  si.invoice_no, pt.name as customer_name,
+                  a.name as account_name, emp.full_name as created_by_name
+           FROM sales_returns r
+           JOIN sales_invoices si ON si.id = r.invoice_id
+           JOIN parties pt ON pt.id = r.customer_id
+           LEFT JOIN accounts a ON a.id = r.account_id
+           LEFT JOIN employees emp ON emp.id = r.created_by
+           WHERE r.id = ?`
+      ).get(returnId);
+      const responseObj = {
+        status: "SYNCED",
+        return_record: { ...retRow, items: returnItems }
+      };
+      await recordSyncLog({
+        clientUuid,
+        deviceId: "WEB-BROWSER",
+        clientType: "WEB_PWA",
+        endpoint: `/api/v1/sales-invoices/${invoiceId}/return`,
+        status: "SYNCED",
+        responseObj,
+        employeeId: req.user.id
+      });
+      return responseObj;
+    })();
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.get("/api/v1/delivery-challans", authenticate, async (_req, res) => {
+  const invoices = await db.prepare(
+    `SELECT s.id, s.invoice_no, s.vehicle_no, s.qr_code_uid, s.created_at, pt.name as customer_name
+       FROM sales_invoices s
+       JOIN parties pt ON pt.id = s.customer_id
+       ORDER BY s.id DESC`
+  ).all();
+  const getInvLines = db.prepare(
+    `SELECT sii.warehouse_id, w.name as warehouse_name, sii.item_id, i.name as item_name,
+            sii.bag_count, sii.pack_size_kg, sii.qty_kg
+     FROM sales_invoice_items sii
+     JOIN items i ON i.id = sii.item_id
+     JOIN warehouses w ON w.id = sii.warehouse_id
+     WHERE sii.invoice_id = ?
+     ORDER BY sii.id ASC`
+  );
+  const invoiceChallans = await Promise.all(
+    invoices.map(async (inv) => {
+      const lines = await getInvLines.all(inv.id);
+      const cleanItems = lines.map((l) => ({
+        warehouse_id: Number(l.warehouse_id),
+        warehouse_name: String(l.warehouse_name || ""),
+        item_id: Number(l.item_id),
+        item_name: String(l.item_name || ""),
+        bag_count: Number(l.bag_count || 0),
+        pack_size_kg: Number(l.pack_size_kg || 0),
+        qty_kg: Number(l.qty_kg || 0)
+      }));
+      return {
+        source_type: "SALES_INVOICE",
+        source_id: Number(inv.id),
+        challan_no: String(inv.invoice_no),
+        ref_challan_no: "",
+        customer_name: String(inv.customer_name || ""),
+        vehicle_no: String(inv.vehicle_no || ""),
+        qr_code_uid: String(inv.qr_code_uid || ""),
+        created_at: String(inv.created_at || ""),
+        total_bags: cleanItems.reduce((s, x) => s + x.bag_count, 0),
+        total_qty_kg: Number(cleanItems.reduce((s, x) => s + x.qty_kg, 0).toFixed(3)),
+        items: cleanItems
+      };
+    })
+  );
+  const paddySales = await db.prepare(
+    `SELECT ps.id, ps.sale_no, ps.challan_no, ps.warehouse_id, w.name as warehouse_name,
+              ps.item_id, i.name as item_name, ps.bag_count, ps.jute_bag_count, ps.plastic_bag_count,
+              ps.qty_kg, ps.vehicle_no, ps.qr_code_uid, ps.created_at, pt.name as customer_name
+       FROM paddy_sales ps
+       JOIN parties pt ON pt.id = ps.customer_id
+       JOIN warehouses w ON w.id = ps.warehouse_id
+       JOIN items i ON i.id = ps.item_id
+       ORDER BY ps.id DESC`
+  ).all();
+  const paddyChallans = paddySales.map((ps) => {
+    const bags = Number(ps.bag_count || 0);
+    const qty = Number(ps.qty_kg || 0);
+    return {
+      source_type: "PADDY_SALE",
+      source_id: Number(ps.id),
+      challan_no: String(ps.sale_no),
+      ref_challan_no: String(ps.challan_no || ""),
+      customer_name: String(ps.customer_name || ""),
+      vehicle_no: String(ps.vehicle_no || ""),
+      qr_code_uid: String(ps.qr_code_uid || ""),
+      created_at: String(ps.created_at || ""),
+      total_bags: bags,
+      total_qty_kg: Number(qty.toFixed(3)),
+      items: [
+        {
+          warehouse_id: Number(ps.warehouse_id),
+          warehouse_name: String(ps.warehouse_name || ""),
+          item_id: Number(ps.item_id),
+          item_name: String(ps.item_name || ""),
+          bag_count: bags,
+          jute_bag_count: Number(ps.jute_bag_count || 0),
+          plastic_bag_count: Number(ps.plastic_bag_count || 0),
+          qty_kg: qty
+        }
+      ]
+    };
+  });
+  const challans = [...invoiceChallans, ...paddyChallans].sort(
+    (a, b) => b.created_at.localeCompare(a.created_at)
+  );
+  res.json({ challans });
 });
 app.get("/api/v1/weighbridge-logs", authenticate, async (_req, res) => {
   const logs = await db.prepare(
@@ -10601,11 +11901,11 @@ app.post("/api/v1/payments", authenticate, requirePermission("accounting.post"),
         const targetRef = body.settled_ref_no?.trim();
         const openSales = [
           ...await db.prepare(
-            `SELECT 'INV' as kind, id, invoice_no as ref_no, total_amount, paid_amount, created_at
+            `SELECT 'INV' as kind, id, invoice_no as ref_no, (total_amount - COALESCE(returned_amount, 0)) as net_total, paid_amount, created_at
                FROM sales_invoices WHERE customer_id = ? AND payment_status != 'PAID'`
           ).all(body.party_id),
           ...await db.prepare(
-            `SELECT 'PDS' as kind, id, sale_no as ref_no, total_amount, paid_amount, created_at
+            `SELECT 'PDS' as kind, id, sale_no as ref_no, (total_amount - COALESCE(returned_amount, 0)) as net_total, paid_amount, created_at
                FROM paddy_sales WHERE customer_id = ? AND payment_status != 'PAID'`
           ).all(body.party_id)
         ].sort((a, b) => {
@@ -10616,11 +11916,11 @@ app.post("/api/v1/payments", authenticate, requirePermission("accounting.post"),
         for (const s of openSales) {
           if (rem <= 0.01) break;
           if (targetRef && s.ref_no !== targetRef) continue;
-          const openAmt = Number((s.total_amount - s.paid_amount).toFixed(2));
+          const openAmt = Number((s.net_total - s.paid_amount).toFixed(2));
           if (openAmt <= 0) continue;
           const alloc = Math.min(rem, openAmt);
           const nextPaid = Number((s.paid_amount + alloc).toFixed(2));
-          const nextStatus = nextPaid >= s.total_amount - 0.01 ? "PAID" : "PARTIAL";
+          const nextStatus = nextPaid >= s.net_total - 0.01 ? "PAID" : "PARTIAL";
           if (s.kind === "INV") {
             await db.prepare("UPDATE sales_invoices SET paid_amount = ?, payment_status = ? WHERE id = ?").run(nextPaid, nextStatus, s.id);
           } else {
@@ -11129,12 +12429,75 @@ app.put("/api/v1/employees/:id", authenticate, requirePermission("employees.mana
 app.get("/api/v1/audit-logs", authenticate, requirePermission("audit.view"), async (_req, res) => {
   const logs = await db.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 150").all();
   const syncLogs = await db.prepare(
-    `SELECT s.*, e.full_name as employee_name
+    `SELECT s.*, COALESCE(e.full_name, 'System') as employee_name
        FROM sync_logs s
-       JOIN employees e ON e.id = s.employee_id
+       LEFT JOIN employees e ON e.id = s.employee_id
        ORDER BY s.id DESC LIMIT 100`
   ).all();
   res.json({ audit_logs: logs, sync_logs: syncLogs });
+});
+app.delete("/api/v1/audit-logs/:id", authenticate, requireOwner, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid audit log ID" });
+    return;
+  }
+  const existing = await db.prepare("SELECT id FROM audit_logs WHERE id = ?").get(id);
+  if (!existing) {
+    res.status(404).json({ error: "Audit log not found" });
+    return;
+  }
+  await db.prepare("DELETE FROM audit_logs WHERE id = ?").run(id);
+  res.json({ deleted: true, id });
+});
+app.delete("/api/v1/sync-logs/:id", authenticate, requireOwner, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid sync log ID" });
+    return;
+  }
+  const existing = await db.prepare("SELECT id FROM sync_logs WHERE id = ?").get(id);
+  if (!existing) {
+    res.status(404).json({ error: "Sync log not found" });
+    return;
+  }
+  await db.prepare("DELETE FROM sync_logs WHERE id = ?").run(id);
+  res.json({ deleted: true, id });
+});
+app.post("/api/v1/audit-logs/bulk-delete", authenticate, requireOwner, async (req, res) => {
+  const body = req.body || {};
+  const target = body.target === "audit" || body.target === "sync" ? body.target : null;
+  const mode = body.mode === "selected" || body.mode === "all" ? body.mode : null;
+  if (!target || !mode) {
+    res.status(400).json({ error: "Invalid target or delete mode" });
+    return;
+  }
+  if (mode === "all") {
+    if (target === "audit") {
+      const result3 = await db.prepare("DELETE FROM audit_logs").run();
+      res.json({ deleted: true, target, mode, count: result3.changes });
+      return;
+    }
+    const result2 = await db.prepare("DELETE FROM sync_logs").run();
+    res.json({ deleted: true, target, mode, count: result2.changes });
+    return;
+  }
+  const rawIds = Array.isArray(body.ids) ? body.ids : [];
+  const cleanIds = Array.from(
+    new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))
+  ).slice(0, 200);
+  if (cleanIds.length === 0) {
+    res.status(400).json({ error: "Select at least one log entry to delete" });
+    return;
+  }
+  const placeholders = cleanIds.map(() => "?").join(",");
+  if (target === "audit") {
+    const result2 = await db.prepare(`DELETE FROM audit_logs WHERE id IN (${placeholders})`).run(...cleanIds);
+    res.json({ deleted: true, target, mode, count: result2.changes, ids: cleanIds });
+    return;
+  }
+  const result = await db.prepare(`DELETE FROM sync_logs WHERE id IN (${placeholders})`).run(...cleanIds);
+  res.json({ deleted: true, target, mode, count: result.changes, ids: cleanIds });
 });
 app.get("/api/v1/backups", authenticate, requirePermission("backup.manage"), async (_req, res) => {
   const history = await db.prepare(
@@ -11159,9 +12522,11 @@ var BACKUP_TABLES = [
   "accounts",
   "paddy_purchases",
   "paddy_purchase_returns",
+  "paddy_purchase_documents",
   "supplier_bag_ledger",
   "stock_transfers",
   "paddy_sales",
+  "paddy_sale_returns",
   "paddy_drying_batches",
   "chatal_batches",
   "chatal_batch_inputs",
@@ -11178,6 +12543,7 @@ var BACKUP_TABLES = [
   "sales_invoices",
   "sales_invoice_items",
   "sales_invoice_lot_allocations",
+  "sales_returns",
   "weighbridge_logs",
   "qr_tags",
   "stock_ledger",
@@ -11333,11 +12699,14 @@ app.post("/api/v1/admin/clear-all-data", authenticate, requirePermission("backup
       "chatal_batch_inputs",
       "chatal_batches",
       "paddy_drying_batches",
+      "sales_returns",
       "sales_invoice_items",
       "sales_invoices",
+      "paddy_sale_returns",
       "paddy_sales",
       "stock_transfers",
       "supplier_bag_ledger",
+      "paddy_purchase_documents",
       "paddy_purchase_returns",
       "paddy_purchases",
       "weighbridge_logs",
