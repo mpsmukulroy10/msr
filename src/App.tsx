@@ -435,6 +435,12 @@ export default function App() {
           ? Promise.resolve({ chatal_batches: [] as ChatalBatch[] })
           : apiGet<{ chatal_batches: ChatalBatch[] }>('/api/v1/chatal-batches', 'cache_chatal'),
         apiGet<{ challans: DeliveryChallan[] }>('/api/v1/delivery-challans', 'cache_delivery_challans'),
+        physicalOnly
+          ? Promise.resolve(null)
+          : apiGet<{ accounts: Account[]; payments: PaymentRecord[]; journal_entries: JournalEntry[] }>(
+              '/api/v1/accounting',
+              'cache_accounting'
+            ).catch(() => null),
       ]);
 
       const authRejected = results.find(
@@ -451,7 +457,7 @@ export default function App() {
         return;
       }
 
-      const [dashRes, masterRes, lotsRes, ledgerRes, purRes, trfRes, dryRes, batRes, invRes, psRes, wbRes, chtRes, dcRes] = results;
+      const [dashRes, masterRes, lotsRes, ledgerRes, purRes, trfRes, dryRes, batRes, invRes, psRes, wbRes, chtRes, dcRes, accRes] = results;
 
       if (dashRes.status === 'fulfilled') {
         setDashboard(dashRes.value);
@@ -464,7 +470,9 @@ export default function App() {
         setCategories(masterRes.value.categories || []);
         setItems(masterRes.value.items || []);
         setParties(masterRes.value.parties || []);
-        setAccounts(masterRes.value.accounts || []);
+        if (physicalOnly || accRes.status !== 'fulfilled' || !accRes.value) {
+          setAccounts(masterRes.value.accounts || []);
+        }
         if (masterRes.value.company_settings) {
           setCompanySettings(setActiveCompanySettings(masterRes.value.company_settings));
         }
@@ -485,18 +493,10 @@ export default function App() {
         setAccounts([]);
         setPayments([]);
         setJournalEntries([]);
-      } else {
-        // Accounting endpoint requires accounting.view permission
-        apiGet<{ accounts: Account[]; payments: PaymentRecord[]; journal_entries: JournalEntry[] }>(
-          '/api/v1/accounting',
-          'cache_accounting'
-        )
-          .then((accRes) => {
-            setAccounts(accRes.accounts || []);
-            setPayments(accRes.payments || []);
-            setJournalEntries(accRes.journal_entries || []);
-          })
-          .catch(() => {});
+      } else if (accRes.status === 'fulfilled' && accRes.value) {
+        setAccounts(accRes.value.accounts || []);
+        setPayments(accRes.value.payments || []);
+        setJournalEntries(accRes.value.journal_entries || []);
       }
     } catch (err) {
       const msg = (err as Error).message;

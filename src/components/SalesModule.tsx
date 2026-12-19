@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, FileText, Plus, QrCode, RotateCcw, Search, Trash2, Truck, X } from 'lucide-react';
+import { Eye, FileText, Plus, Printer, QrCode, RotateCcw, Search, Trash2, Truck, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiMutate } from '../services/api';
 import type {
@@ -28,6 +28,11 @@ import {
   paddySaleToDeliveryChallan,
   salesInvoiceToDeliveryChallan,
 } from '../utils/reports';
+import {
+  buildPaddySaleThermalReceipt,
+  buildSalesInvoiceThermalReceipt,
+} from '../utils/thermalPrinter';
+import { ThermalReceiptModal } from './ThermalReceiptModal';
 
 interface SalesModuleProps {
   invoices: SalesInvoice[];
@@ -82,6 +87,11 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
   const [invSubmitting, setInvSubmitting] = useState(false);
   const [psSubmitting, setPsSubmitting] = useState(false);
   const [qrPreview, setQrPreview] = useState<{ code: string; dataUrl: string } | null>(null);
+  const [thermalTarget, setThermalTarget] = useState<
+    | { kind: 'invoice'; data: SalesInvoice }
+    | { kind: 'paddy_sale'; data: DirectPaddySale }
+    | null
+  >(null);
 
   // Sales Invoice Return State
   const [returningInvoice, setReturningInvoice] = useState<SalesInvoice | null>(null);
@@ -1444,9 +1454,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setThermalTarget({ kind: 'invoice', data: inv })}
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-blue-800 dark:text-blue-200 text-xs font-semibold"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> {isBn ? 'POS রসিদ' : 'POS Print'}
+                      </button>
+                      <button
+                        type="button"
                         disabled={!canReturn}
                         onClick={() => openSalesReturnModal(inv)}
-                        className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold disabled:opacity-40"
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold disabled:opacity-40"
                       >
                         <RotateCcw className="w-3.5 h-3.5" /> {isBn ? 'বিক্রয় ফেরত' : 'Return'}
                       </button>
@@ -1563,6 +1580,14 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                               title={isBn ? 'নতুন ট্যাবে বাংলা বিল PDF দেখুন' : 'View Bangla Invoice PDF'}
                             >
                               <Eye className="w-3 h-3" /> {isBn ? 'বিল বাংলা' : 'View বাংলা'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setThermalTarget({ kind: 'invoice', data: inv })}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100 text-blue-800 dark:text-blue-200 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                              title={isBn ? 'থার্মাল POS / Bluetooth রসিদ প্রিন্ট' : 'Thermal POS / Bluetooth Receipt'}
+                            >
+                              <Printer className="w-3 h-3" /> POS
                             </button>
                             <button
                               type="button"
@@ -2108,9 +2133,16 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setThermalTarget({ kind: 'paddy_sale', data: s })}
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-blue-800 dark:text-blue-200 text-xs font-semibold"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> {isBn ? 'POS রসিদ' : 'POS Print'}
+                      </button>
+                      <button
+                        type="button"
                         disabled={!canReturn}
                         onClick={() => openPaddyReturnModal(s)}
-                        className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold disabled:opacity-40"
+                        className="flex items-center justify-center gap-1 min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 text-xs font-semibold disabled:opacity-40"
                       >
                         <RotateCcw className="w-3.5 h-3.5" /> {isBn ? 'ধান ফেরত' : 'Return'}
                       </button>
@@ -2244,6 +2276,14 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
                                 title={isBn ? 'নতুন ট্যাবে বাংলা বিল PDF দেখুন' : 'View Bangla Sale PDF'}
                               >
                                 <Eye className="w-3 h-3" /> {isBn ? 'বিল বাংলা' : 'View বাংলা'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setThermalTarget({ kind: 'paddy_sale', data: s })}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100 text-blue-800 dark:text-blue-200 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                                title={isBn ? 'থার্মাল POS / Bluetooth রসিদ প্রিন্ট' : 'Thermal POS / Bluetooth Receipt'}
+                              >
+                                <Printer className="w-3 h-3" /> POS
                               </button>
                               <button
                                 type="button"
@@ -2817,6 +2857,18 @@ export const SalesModule: React.FC<SalesModuleProps> = ({
           </div>
         </div>
       )}
+
+      <ThermalReceiptModal
+        open={Boolean(thermalTarget)}
+        initialLang={lang}
+        buildReceipt={(rLang) =>
+          thermalTarget?.kind === 'paddy_sale'
+            ? buildPaddySaleThermalReceipt(thermalTarget.data, rLang)
+            : buildSalesInvoiceThermalReceipt(thermalTarget!.data, rLang)
+        }
+        onClose={() => setThermalTarget(null)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

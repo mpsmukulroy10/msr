@@ -12,6 +12,7 @@ import {
   dbEngine,
   DB_PATH,
   flushDatabaseSync,
+  getDatabaseDiagnostics,
   getMongoStatus,
   getOrCreateServerJwtSecret,
   initDatabase,
@@ -80,43 +81,67 @@ interface AuthedRequest extends Request {
   user?: AuthPayload;
 }
 
+const AUTH_USER_CACHE_TTL_MS = 20_000;
+const authUserCache = new Map<number, { user: AuthPayload | null; expiresAt: number }>();
+
+function invalidateAuthUserCache(employeeId?: number): void {
+  if (typeof employeeId === 'number' && Number.isFinite(employeeId)) {
+    authUserCache.delete(employeeId);
+  } else {
+    authUserCache.clear();
+  }
+}
+
 async function getEmployeeWithPermissions(employeeId: number): Promise<AuthPayload | null> {
-  if (isMongooseConnected()) {
-    const mongoUser = await getEmployeeWithPermissionsMongo(employeeId);
-    if (mongoUser) return mongoUser;
-    return null;
+  const now = Date.now();
+  const cached = authUserCache.get(employeeId);
+  if (cached && cached.expiresAt > now) {
+    return cached.user;
   }
 
-  const emp = (await db
-    .prepare(
-      `SELECT e.id, e.employee_code, e.full_name, e.email, e.role_id, e.is_active,
-              r.code as role_code, r.name as role_name
-       FROM employees e
-       JOIN roles r ON r.id = e.role_id
-       WHERE e.id = ?`
-    )
-    .get(employeeId)) as (AuthPayload & { is_active: number }) | undefined;
+  let result: AuthPayload | null = null;
 
-  if (!emp || !emp.is_active) return null;
+  if (isMongooseConnected()) {
+    const mongoUser = await getEmployeeWithPermissionsMongo(employeeId);
+    result = mongoUser || null;
+  } else {
+    const emp = (await db
+      .prepare(
+        `SELECT e.id, e.employee_code, e.full_name, e.email, e.role_id, e.is_active,
+                r.code as role_code, r.name as role_name
+         FROM employees e
+         JOIN roles r ON r.id = e.role_id
+         WHERE e.id = ?`
+      )
+      .get(employeeId)) as (AuthPayload & { is_active: number }) | undefined;
 
-  const permRows = (await db
-    .prepare(
-      `SELECT p.perm_key FROM role_permissions rp
-       JOIN permissions p ON p.id = rp.permission_id
-       WHERE rp.role_id = ?`
-    )
-    .all(emp.role_id)) as Array<{ perm_key: string }>;
+    if (emp && emp.is_active) {
+      const permRows = (await db
+        .prepare(
+          `SELECT p.perm_key FROM role_permissions rp
+           JOIN permissions p ON p.id = rp.permission_id
+           WHERE rp.role_id = ?`
+        )
+        .all(emp.role_id)) as Array<{ perm_key: string }>;
 
-  return {
-    id: emp.id,
-    employee_code: emp.employee_code,
-    full_name: emp.full_name,
-    email: emp.email,
-    role_id: emp.role_id,
-    role_code: emp.role_code,
-    role_name: emp.role_name,
-    permissions: permRows.map((p) => p.perm_key),
-  };
+      result = {
+        id: emp.id,
+        employee_code: emp.employee_code,
+        full_name: emp.full_name,
+        email: emp.email,
+        role_id: emp.role_id,
+        role_code: emp.role_code,
+        role_name: emp.role_name,
+        permissions: permRows.map((p) => p.perm_key),
+      };
+    }
+  }
+
+  if (authUserCache.size > 500) {
+    authUserCache.clear();
+  }
+  authUserCache.set(employeeId, { user: result, expiresAt: now + AUTH_USER_CACHE_TTL_MS });
+  return result;
 }
 
 async function authenticate(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -316,6 +341,15 @@ app.get('/api/v1/health', async (_req, res) => {
     },
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/v1/admin/db-status', authenticate, async (req: AuthedRequest, res: Response) => {
+  if (!req.user || (req.user.role_code !== 'OWNER' && req.user.role_code !== 'MANAGER')) {
+    res.status(403).json({ error: 'Only Owner or Manager can inspect database status' });
+    return;
+  }
+  const diagnostics = await getDatabaseDiagnostics();
+  res.json(diagnostics);
 });
 
 // Gate all /api/v1 routes except instant probes until DB initialization finishes
@@ -629,8 +663,13 @@ async function markAdminSetupClaimed(): Promise<void> {
 }
 
 app.get('/api/v1/auth/setup-status', async (_req, res) => {
-  const setup_required = await isAdminSetupRequired();
-  res.json({ setup_required });
+  try {
+    const setup_required = await isAdminSetupRequired();
+    res.json({ setup_required });
+  } catch (err) {
+    console.error('setup-status error:', err);
+    res.status(500).json({ error: (err as Error).message || 'Failed to check setup status' });
+  }
 });
 
 app.post('/api/v1/auth/setup-admin', async (req, res) => {
@@ -734,48 +773,59 @@ app.post('/api/v1/auth/setup-admin', async (req, res) => {
 });
 
 app.post('/api/v1/auth/login', async (req, res) => {
-  const { email, password } = req.body as { email?: unknown; password?: unknown };
-  if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
-    res.status(400).json({ error: 'Email and password are required' });
-    return;
+  try {
+    const { email, password } = req.body as { email?: unknown; password?: unknown };
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+      res.status(400).json({ error: 'Email and password are required' });
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const useMongoose = isMongooseConnected();
+    const emp = useMongoose
+      ? await findEmployeeByEmailMongo(cleanEmail)
+      : ((await db.prepare('SELECT id, password_hash, is_active FROM employees WHERE email = ?').get(cleanEmail)) as
+          | { id: number; password_hash: string; is_active: number }
+          | undefined);
+
+    if (!emp || !emp.is_active || !bcrypt.compareSync(password, emp.password_hash)) {
+      res.status(401).json({ error: 'Invalid employee credentials' });
+      return;
+    }
+
+    const nowStr = formatUtcDateTime();
+    if (useMongoose) {
+      await updateEmployeeLastLoginMongo(emp.id, nowStr);
+      await db.prepare('UPDATE employees SET last_login_at = ? WHERE id = ?').run(nowStr, emp.id);
+    } else {
+      await db.prepare("UPDATE employees SET last_login_at = datetime('now') WHERE id = ?").run(emp.id);
+    }
+    await markAdminSetupClaimed();
+
+    const user = await getEmployeeWithPermissions(emp.id);
+    if (!user) {
+      res.status(401).json({ error: 'Employee account is inactive or missing' });
+      return;
+    }
+    const token = jwt.sign({ sub: user.id, role: user.role_code }, JWT_SECRET, { expiresIn: '24h' });
+
+    await writeAuditLog({
+      employeeId: user.id,
+      employeeName: user.full_name,
+      action: 'LOGIN',
+      entityType: 'EMPLOYEE',
+      entityId: user.employee_code,
+      ipAddress: req.ip,
+      deviceType: (req.headers['x-client-type'] as string) || 'WEB_PWA',
+    }).catch((auditErr) => {
+      console.error('LOGIN audit log warning:', auditErr);
+    });
+
+    res.json({ token, user });
+  } catch (err) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: (err as Error).message || 'Login failed due to server error' });
   }
-
-  const cleanEmail = email.trim().toLowerCase();
-  const useMongoose = isMongooseConnected();
-  const emp = useMongoose
-    ? await findEmployeeByEmailMongo(cleanEmail)
-    : ((await db.prepare('SELECT id, password_hash, is_active FROM employees WHERE email = ?').get(cleanEmail)) as
-        | { id: number; password_hash: string; is_active: number }
-        | undefined);
-
-  if (!emp || !emp.is_active || !bcrypt.compareSync(password, emp.password_hash)) {
-    res.status(401).json({ error: 'Invalid employee credentials' });
-    return;
-  }
-
-  const nowStr = formatUtcDateTime();
-  if (useMongoose) {
-    await updateEmployeeLastLoginMongo(emp.id, nowStr);
-    await db.prepare('UPDATE employees SET last_login_at = ? WHERE id = ?').run(nowStr, emp.id);
-  } else {
-    await db.prepare("UPDATE employees SET last_login_at = datetime('now') WHERE id = ?").run(emp.id);
-  }
-  await markAdminSetupClaimed();
-
-  const user = (await getEmployeeWithPermissions(emp.id))!;
-  const token = jwt.sign({ sub: user.id, role: user.role_code }, JWT_SECRET, { expiresIn: '24h' });
-
-  await writeAuditLog({
-    employeeId: user.id,
-    employeeName: user.full_name,
-    action: 'LOGIN',
-    entityType: 'EMPLOYEE',
-    entityId: user.employee_code,
-    ipAddress: req.ip,
-    deviceType: (req.headers['x-client-type'] as string) || 'WEB_PWA',
-  });
-
-  res.json({ token, user });
 });
 
 app.get('/api/v1/auth/me', authenticate, async (req: AuthedRequest, res) => {
@@ -10770,6 +10820,7 @@ app.post('/api/v1/employees', authenticate, requirePermission('employees.manage'
         afterObj: { full_name: rawDoc.full_name, email: rawDoc.email, role_id: rawDoc.role_id },
       });
 
+      invalidateAuthUserCache(rawDoc.id);
       res.status(201).json({ employee });
       return;
     }
@@ -10794,6 +10845,7 @@ app.post('/api/v1/employees', authenticate, requirePermission('employees.manage'
          FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?`
       )
       .get(info.lastInsertRowid);
+    invalidateAuthUserCache(Number(info.lastInsertRowid));
     res.status(201).json({ employee: created });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
@@ -10872,6 +10924,7 @@ app.put('/api/v1/employees/:id', authenticate, requirePermission('employees.mana
         },
       });
 
+      invalidateAuthUserCache(targetId);
       res.json({ employee: result.employee });
       return;
     } catch (err) {
@@ -10976,6 +11029,7 @@ app.put('/api/v1/employees/:id', authenticate, requirePermission('employees.mana
       },
     });
 
+    invalidateAuthUserCache(targetId);
     const updated = await db
       .prepare(
         `SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, e.role_id, e.is_active, e.last_login_at,

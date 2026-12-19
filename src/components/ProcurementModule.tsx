@@ -6,7 +6,9 @@ import type { Account, InventoryLot, ItemMaster, PaddyPurchase, PaddyPurchaseDoc
 import { formatFileSize, getPurchaseDocTypeLabel, PendingPurchaseDocument, PURCHASE_DOC_TYPE_OPTIONS, readAndCompressPurchaseFiles } from '../utils/purchaseDocs';
 import { exportPurchaseReturnSlipPdf, exportWeighbridgeSlipPdf, generateQrDataUrl } from '../utils/reports';
 import { buildSmsHref, buildWhatsAppHref, formatPaddyPurchaseMessage, normalizeBdPhone } from '../utils/smsMessage';
+import { buildPaddyPurchaseThermalReceipt } from '../utils/thermalPrinter';
 import { SupplierBagLedgerPanel } from './SupplierBagLedgerPanel';
+import { ThermalReceiptModal } from './ThermalReceiptModal';
 
 interface ProcurementModuleProps {
   purchases: PaddyPurchase[];
@@ -38,6 +40,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
   const [search, setSearch] = useState('');
   const [listFilter, setListFilter] = useState<'ALL' | 'RAW_WET' | 'FLAGGED'>('ALL');
   const [qrPreview, setQrPreview] = useState<{ code: string; dataUrl: string } | null>(null);
+  const [thermalPurchase, setThermalPurchase] = useState<PaddyPurchase | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [quickModal, setQuickModal] = useState<'paddy' | 'warehouse' | 'supplier' | null>(null);
   const [quickSaving, setQuickSaving] = useState(false);
@@ -2601,7 +2604,7 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-4 gap-2 pt-1">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => openQr(p)}
@@ -2629,6 +2632,13 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
                     className="flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
                   >
                     <FileText className="w-3.5 h-3.5" /> বাংলা
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThermalPurchase(p)}
+                    className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 min-h-[44px] rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-xs font-semibold text-blue-800 dark:text-blue-200"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> {isBn ? 'POS রসিদ' : 'POS'}
                   </button>
                 </div>
 
@@ -2865,6 +2875,14 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
                             title="বাংলা ক্রয় চালান দেখুন"
                           >
                             <FileText className="w-3 h-3" /> বাংলা
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setThermalPurchase(p)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100 text-blue-800 dark:text-blue-200 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                            title={isBn ? 'থার্মাল POS / Bluetooth রসিদ প্রিন্ট' : 'Thermal POS / Bluetooth Receipt'}
+                          >
+                            <Printer className="w-3 h-3" /> POS
                           </button>
                           <button
                             type="button"
@@ -4286,6 +4304,14 @@ export const ProcurementModule: React.FC<ProcurementModuleProps> = ({
           </div>
         </div>
       )}
+
+      <ThermalReceiptModal
+        open={Boolean(thermalPurchase)}
+        initialLang={lang}
+        buildReceipt={(rLang) => buildPaddyPurchaseThermalReceipt(thermalPurchase!, rLang, { hideFinancials })}
+        onClose={() => setThermalPurchase(null)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

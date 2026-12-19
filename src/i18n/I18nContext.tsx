@@ -16,9 +16,9 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lang, setLangState] = useState<AppLang>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      return saved === 'bn' ? 'bn' : 'en';
+      return saved === 'en' ? 'en' : 'bn';
     } catch {
-      return 'en';
+      return 'bn';
     }
   });
 

@@ -62,6 +62,9 @@ export const DB_PATH = path.join(DATA_DIR, 'sonagrain.db');
 const rawDbUrl = (
   process.env.DATABASE_URL ||
   process.env.POSTGRES_URL ||
+  process.env.POSTGRES_PRISMA_URL ||
+  process.env.DATABASE_URL_UNPOOLED ||
+  process.env.POSTGRES_URL_NON_POOLING ||
   process.env.POSTGRESQL_URL ||
   process.env.MYSQL_URL ||
   process.env.MYSQL_PUBLIC_URL ||
@@ -194,6 +197,22 @@ function normalizeSqlForPostgres(sql: string): string {
     sql =
       sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, 'INSERT INTO ').trimEnd() +
       ' ON CONFLICT (client_uuid) DO UPDATE SET device_id = EXCLUDED.device_id, client_type = EXCLUDED.client_type, endpoint = EXCLUDED.endpoint, status = EXCLUDED.status, conflict_reason = EXCLUDED.conflict_reason, response_json = EXCLUDED.response_json, employee_id = EXCLUDED.employee_id';
+  } else if (/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+app_meta\b/i.test(sql)) {
+    sql =
+      sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, 'INSERT INTO ').trimEnd() +
+      ' ON CONFLICT (meta_key) DO UPDATE SET meta_value = EXCLUDED.meta_value';
+  } else if (/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+employees\b/i.test(sql)) {
+    const colMatch = sql.match(/INSERT\s+OR\s+REPLACE\s+INTO\s+employees\s*\(([^)]+)\)/i);
+    const cols = colMatch
+      ? colMatch[1]
+          .split(',')
+          .map((c) => c.trim().replace(/["`]/g, ''))
+          .filter((c) => c && c.toLowerCase() !== 'id')
+      : ['employee_code', 'full_name', 'email', 'phone', 'password_hash', 'role_id', 'is_active'];
+    const updates = cols.map((c) => `${c} = EXCLUDED.${c}`).join(', ');
+    sql =
+      sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, 'INSERT INTO ').trimEnd() +
+      ` ON CONFLICT (id) DO UPDATE SET ${updates}`;
   }
 
   let appendOnConflictDoNothing = false;
@@ -247,7 +266,11 @@ function normalizeSqlForPostgres(sql: string): string {
   return out;
 }
 
-function resolvePostgresSsl(sslModeParam?: string, sslRootCertParam?: string): false | { rejectUnauthorized: boolean; ca?: string } {
+function resolvePostgresSsl(
+  sslModeParam?: string,
+  sslRootCertParam?: string,
+  hostHint?: string
+): false | { rejectUnauthorized: boolean; ca?: string } {
   const mode = (sslModeParam || process.env.PGSSLMODE || '').toLowerCase();
   const explicitSsl = process.env.DB_SSL === 'true' || process.env.DB_SSL === '1';
   if (mode === 'disable' || process.env.DB_SSL === 'false') {
@@ -263,7 +286,19 @@ function resolvePostgresSsl(sslModeParam?: string, sslRootCertParam?: string): f
       return { rejectUnauthorized: true, ca: fs.readFileSync(resolvedCaPath, 'utf8') };
     }
   }
-  if (explicitSsl || ['require', 'verify-ca', 'verify-full', 'prefer', 'true', '1'].includes(mode)) {
+  const lowerHost = (hostHint || '').toLowerCase();
+  const isManagedCloudHost =
+    lowerHost.includes('neon.tech') ||
+    lowerHost.includes('supabase.') ||
+    lowerHost.includes('railway.app') ||
+    lowerHost.includes('render.com') ||
+    lowerHost.includes('vercel-storage.com');
+
+  if (
+    explicitSsl ||
+    isManagedCloudHost ||
+    ['require', 'verify-ca', 'verify-full', 'prefer', 'true', '1'].includes(mode)
+  ) {
     return { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true' };
   }
   return false;
@@ -274,26 +309,33 @@ function createPostgresPool(): PgPool {
     const parsed = new URL(rawDbUrl);
     const sslMode = parsed.searchParams.get('sslmode') || parsed.searchParams.get('ssl') || '';
     const sslRootCert = parsed.searchParams.get('sslrootcert') || '';
-    const ssl = resolvePostgresSsl(sslMode, sslRootCert);
+    const ssl = resolvePostgresSsl(sslMode, sslRootCert, parsed.hostname);
     return new pg.Pool({
       host: parsed.hostname,
       port: Number(parsed.port || process.env.DB_PORT || process.env.PGPORT || 5432),
       user: decodeURIComponent(parsed.username || process.env.DB_USER || process.env.PGUSER || 'postgres'),
       password: decodeURIComponent(parsed.password || process.env.DB_PASS || process.env.DB_PASSWORD || process.env.PGPASSWORD || ''),
       database: parsed.pathname.replace(/^\//, '') || process.env.DB_NAME || process.env.PGDATABASE || 'postgres',
-      max: 10,
+      max: 15,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 15000,
+      keepAlive: true,
       ...(ssl ? { ssl } : {}),
     });
   }
 
-  const ssl = resolvePostgresSsl();
+  const host = rawDbHost || '127.0.0.1';
+  const ssl = resolvePostgresSsl(undefined, undefined, host);
   return new pg.Pool({
-    host: rawDbHost || '127.0.0.1',
+    host,
     port: Number(process.env.DB_PORT || process.env.PGPORT || process.env.POSTGRES_PORT || 5432),
     user: process.env.DB_USER || process.env.PGUSER || process.env.POSTGRES_USER || 'postgres',
     password: process.env.DB_PASS ?? process.env.DB_PASSWORD ?? process.env.PGPASSWORD ?? process.env.POSTGRES_PASSWORD ?? '',
     database: process.env.DB_NAME || process.env.PGDATABASE || process.env.POSTGRES_DB || 'app',
-    max: 10,
+    max: 15,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 15000,
+    keepAlive: true,
     ...(ssl ? { ssl } : {}),
   });
 }
@@ -353,6 +395,9 @@ function createMysqlPool(): Pool {
 
 if (isPostgres) {
   pgPool = createPostgresPool();
+  pgPool.on('error', (err) => {
+    console.error('PostgreSQL pool idle client error:', err.message);
+  });
 } else if (isMysql) {
   mysqlPool = createMysqlPool();
 } else {
@@ -623,13 +668,11 @@ export async function resetAutoIncrement(tableName: string): Promise<void> {
 
 export async function syncPostgresSequences(): Promise<void> {
   if (!isPostgres) return;
-  for (const tbl of SERIAL_ID_TABLES) {
-    await db
-      .prepare(
-        `SELECT setval(pg_get_serial_sequence('${tbl}', 'id'), COALESCE((SELECT MAX(id) FROM "${tbl}"), 1), EXISTS(SELECT 1 FROM "${tbl}"))`
-      )
-      .get();
-  }
+  const doLines = Array.from(SERIAL_ID_TABLES).map(
+    (tbl) =>
+      `PERFORM setval(pg_get_serial_sequence('${tbl}', 'id'), COALESCE((SELECT MAX(id) FROM "${tbl}"), 1), EXISTS(SELECT 1 FROM "${tbl}"));`
+  );
+  await db.exec(`DO $$ BEGIN\n${doLines.join('\n')}\nEND $$;`);
 }
 
 async function ensureMysqlColumn(tableName: string, columnName: string, definitionSql: string): Promise<void> {
@@ -1569,40 +1612,74 @@ async function initMysqlSchema(): Promise<void> {
 }
 
 async function initPostgresSchema(): Promise<void> {
-  for (const ddl of MYSQL_DDL_STATEMENTS) {
-    await db.prepare(convertMysqlDdlToPostgres(ddl)).run();
+  // Single batched check of existing tables & columns avoids ~75 sequential Neon round trips on cold start
+  const [tableRows, colRows] = await Promise.all([
+    db
+      .prepare(`SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`)
+      .all() as Promise<Array<{ table_name: string }>>,
+    db
+      .prepare(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`)
+      .all() as Promise<Array<{ table_name: string; column_name: string }>>,
+  ]);
+
+  const existingTables = new Set(tableRows.map((r) => r.table_name));
+  const existingCols = new Set(colRows.map((r) => `${r.table_name}.${r.column_name}`));
+
+  const missingDdls = MYSQL_DDL_STATEMENTS.filter((ddl) => {
+    const match = ddl.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([a-zA-Z0-9_]+)`?/i);
+    return !match || !existingTables.has(match[1]);
+  });
+
+  if (missingDdls.length > 0) {
+    for (const ddl of missingDdls) {
+      await db.prepare(convertMysqlDdlToPostgres(ddl)).run();
+    }
+    await db.prepare('INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING').run();
   }
 
-  await db.prepare('INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING').run();
-  await ensurePostgresColumn('paddy_purchases', 'pricing_status', "VARCHAR(30) NOT NULL DEFAULT 'PRICED'");
-  await ensurePostgresColumn('paddy_purchases', 'paddy_condition', "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'");
-  await ensurePostgresColumn('paddy_purchases', 'split_summary_json', 'TEXT');
-  await ensurePostgresColumn('company_settings', 'logo_data_url', 'TEXT');
-  await ensurePostgresColumn('company_settings', 'apk_download_url', "VARCHAR(1000) NOT NULL DEFAULT ''");
-  await ensurePostgresColumn('inventory_lots', 'weight_pending', 'SMALLINT NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('inventory_lots', 'pending_cost_total', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('inventory_lots', 'dispatched_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('inventory_lots', 'dispatched_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('inventory_lots', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'purchase_id', 'INTEGER');
-  await ensurePostgresColumn('paddy_drying_batches', 'input_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'output_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'dispatched_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'weight_pending', 'SMALLINT NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'exit_settlement_unit_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 75.5');
-  await ensurePostgresColumn('paddy_drying_batches', 'exit_settlement_rate', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'exit_total_value', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_drying_batches', 'notes', 'TEXT');
-  await ensurePostgresColumn('paddy_sales', 'source_lot_id', 'INTEGER');
-  await ensurePostgresColumn('paddy_sales', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_sales', 'returned_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('paddy_sales', 'returned_amount', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('sales_invoices', 'returned_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('sales_invoices', 'returned_amount', 'DOUBLE PRECISION NOT NULL DEFAULT 0');
-  await ensurePostgresColumn('inventory_lots', 'chatal_batch_id', 'INTEGER');
-  await ensurePostgresColumn('production_batches', 'chatal_batch_id', 'INTEGER');
-  await ensurePostgresColumn('paddy_sales', 'chatal_batch_id', 'INTEGER');
+  const requiredColumns: Array<[string, string, string]> = [
+    ['paddy_purchases', 'pricing_status', "VARCHAR(30) NOT NULL DEFAULT 'PRICED'"],
+    ['paddy_purchases', 'paddy_condition', "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'"],
+    ['paddy_purchases', 'split_summary_json', 'TEXT'],
+    ['company_settings', 'logo_data_url', 'TEXT'],
+    ['company_settings', 'apk_download_url', "VARCHAR(1000) NOT NULL DEFAULT ''"],
+    ['inventory_lots', 'weight_pending', 'SMALLINT NOT NULL DEFAULT 0'],
+    ['inventory_lots', 'pending_cost_total', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['inventory_lots', 'dispatched_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['inventory_lots', 'dispatched_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['inventory_lots', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'purchase_id', 'INTEGER'],
+    ['paddy_drying_batches', 'input_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'output_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'dispatched_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'weight_pending', 'SMALLINT NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'exit_settlement_unit_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 75.5'],
+    ['paddy_drying_batches', 'exit_settlement_rate', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'exit_total_value', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['paddy_drying_batches', 'notes', 'TEXT'],
+    ['paddy_sales', 'source_lot_id', 'INTEGER'],
+    ['paddy_sales', 'extra_torn_bags', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paddy_sales', 'returned_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['paddy_sales', 'returned_amount', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['sales_invoices', 'returned_qty_kg', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['sales_invoices', 'returned_amount', 'DOUBLE PRECISION NOT NULL DEFAULT 0'],
+    ['inventory_lots', 'chatal_batch_id', 'INTEGER'],
+    ['production_batches', 'chatal_batch_id', 'INTEGER'],
+    ['paddy_sales', 'chatal_batch_id', 'INTEGER'],
+  ];
+
+  const alterStmts = requiredColumns
+    .filter(([tableName, colName]) => !existingCols.has(`${tableName}.${colName}`))
+    .map(([tableName, colName, defSql]) => `ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "${colName}" ${defSql};`);
+
+  if (alterStmts.length > 0) {
+    await db.exec(alterStmts.join('\n'));
+  }
+
+  if (missingDdls.length === 0) {
+    await db.prepare('INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING').run();
+  }
 }
 
 async function initSqliteSchema(): Promise<void> {
@@ -2814,8 +2891,12 @@ export async function initDatabase(): Promise<void> {
     }
   }
 
-  const empCount = Number(((await db.prepare('SELECT COUNT(*) as c FROM employees').get()) as { c: number }).c);
-  const accCount = Number(((await db.prepare('SELECT COUNT(*) as c FROM accounts').get()) as { c: number }).c);
+  const [empCountRow, accCountRow] = await Promise.all([
+    db.prepare('SELECT COUNT(*) as c FROM employees').get() as Promise<{ c: number }>,
+    db.prepare('SELECT COUNT(*) as c FROM accounts').get() as Promise<{ c: number }>,
+  ]);
+  const empCount = Number(empCountRow.c);
+  const accCount = Number(accCountRow.c);
   if (empCount === 0 || accCount === 0) {
     await seedInitialData();
     await seedMasterCatalogDefaults();
@@ -2828,7 +2909,9 @@ export async function initDatabase(): Promise<void> {
   }
 
   await ensureGodownKeeperRoleAndUser();
-  await syncPostgresSequences();
+  if (isPostgres) {
+    await syncPostgresSequences();
+  }
 
   if (isMongo) {
     await seedMongooseAuthIfEmpty();
@@ -2847,6 +2930,110 @@ export { getMongoStatus };
 export async function flushDatabaseSync(): Promise<void> {
   if (isMongo && sqliteDb) {
     await flushMongoSync(sqliteDb);
+  }
+}
+
+export interface DatabaseDiagnostics {
+  connected: boolean;
+  db_engine: typeof dbEngine;
+  provider_label: string;
+  ssl_enabled: boolean;
+  latency_ms: number | null;
+  table_count: number | null;
+  employee_count: number | null;
+  env_configured: boolean;
+  error: string | null;
+  checked_at: string;
+}
+
+export async function getDatabaseDiagnostics(): Promise<DatabaseDiagnostics> {
+  const checkedAt = new Date().toISOString();
+  let hostHint = rawDbHost;
+  let sslModeHint = '';
+  if (rawDbUrl && /^postgres(ql)?:\/\//i.test(rawDbUrl)) {
+    try {
+      const parsed = new URL(rawDbUrl);
+      hostHint = parsed.hostname;
+      sslModeHint = parsed.searchParams.get('sslmode') || parsed.searchParams.get('ssl') || '';
+    } catch {
+      // ignore invalid URL parse here
+    }
+  }
+  const isNeon = hostHint.toLowerCase().includes('neon.tech');
+  const providerLabel = isPostgres
+    ? isNeon
+      ? 'Neon PostgreSQL'
+      : 'PostgreSQL'
+    : isMysql
+    ? 'MySQL / MariaDB'
+    : isMongo
+    ? 'MongoDB (Mongoose)'
+    : 'SQLite (Local File)';
+  const sslEnabled = isPostgres ? Boolean(resolvePostgresSsl(sslModeHint, undefined, hostHint)) : false;
+  const envConfigured = Boolean(rawDbUrl || rawDbHost || getMongoUri());
+
+  const start = Date.now();
+  try {
+    await db.prepare('SELECT 1 AS ok').get();
+    const latencyMs = Date.now() - start;
+
+    let tableCount: number | null = null;
+    let employeeCount: number | null = null;
+
+    if (isPostgres) {
+      const [tblRow, empRow] = await Promise.all([
+        db
+          .prepare("SELECT COUNT(*)::int AS c FROM information_schema.tables WHERE table_schema = 'public'")
+          .get() as Promise<{ c: number } | undefined>,
+        db.prepare('SELECT COUNT(*)::int AS c FROM employees').get() as Promise<{ c: number } | undefined>,
+      ]);
+      tableCount = tblRow ? Number(tblRow.c) : null;
+      employeeCount = empRow ? Number(empRow.c) : null;
+    } else if (isMysql) {
+      const [tblRow, empRow] = await Promise.all([
+        db
+          .prepare('SELECT COUNT(*) AS c FROM information_schema.tables WHERE table_schema = DATABASE()')
+          .get() as Promise<{ c: number } | undefined>,
+        db.prepare('SELECT COUNT(*) AS c FROM employees').get() as Promise<{ c: number } | undefined>,
+      ]);
+      tableCount = tblRow ? Number(tblRow.c) : null;
+      employeeCount = empRow ? Number(empRow.c) : null;
+    } else {
+      const [tblRow, empRow] = await Promise.all([
+        db
+          .prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+          .get() as Promise<{ c: number } | undefined>,
+        db.prepare('SELECT COUNT(*) AS c FROM employees').get() as Promise<{ c: number } | undefined>,
+      ]);
+      tableCount = tblRow ? Number(tblRow.c) : null;
+      employeeCount = empRow ? Number(empRow.c) : null;
+    }
+
+    return {
+      connected: true,
+      db_engine: dbEngine,
+      provider_label: providerLabel,
+      ssl_enabled: sslEnabled,
+      latency_ms: latencyMs,
+      table_count: tableCount,
+      employee_count: employeeCount,
+      env_configured: envConfigured,
+      error: null,
+      checked_at: checkedAt,
+    };
+  } catch (err) {
+    return {
+      connected: false,
+      db_engine: dbEngine,
+      provider_label: providerLabel,
+      ssl_enabled: sslEnabled,
+      latency_ms: null,
+      table_count: null,
+      employee_count: null,
+      env_configured: envConfigured,
+      error: (err as Error).message || 'Database ping failed',
+      checked_at: checkedAt,
+    };
   }
 }
 

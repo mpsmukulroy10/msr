@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, Calendar, CheckCircle2, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Smartphone, Trash2, Upload, Users, X } from 'lucide-react';
+import { Building2, Calendar, CheckCircle2, Database, DatabaseBackup, Download, Edit3, FileSpreadsheet, FileText, KeyRound, MessageSquare, Plus, RefreshCw, Search, Send, ShieldAlert, Smartphone, Trash2, Upload, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiGet, apiMutate, getClientType, getStoredToken, resolveApiUrl } from '../services/api';
 import { cacheSet, clearOfflineStorage } from '../services/offlineDb';
@@ -131,10 +131,53 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
     }
   };
 
+  const [dbStatus, setDbStatus] = useState<{
+    connected: boolean;
+    db_engine: string;
+    provider_label: string;
+    ssl_enabled: boolean;
+    latency_ms: number | null;
+    table_count: number | null;
+    employee_count: number | null;
+    env_configured: boolean;
+    error: string | null;
+    checked_at: string;
+  } | null>(null);
+  const [checkingDbStatus, setCheckingDbStatus] = useState(false);
+
+  const loadDbStatus = async (notifyResult = false) => {
+    setCheckingDbStatus(true);
+    try {
+      const data = await apiGet<NonNullable<typeof dbStatus>>('/api/v1/admin/db-status');
+      setDbStatus(data);
+      if (notifyResult) {
+        if (data.connected) {
+          onNotify(
+            isBn
+              ? `${data.provider_label} সফলভাবে সংযুক্ত (${data.latency_ms ?? 0}ms)।`
+              : `${data.provider_label} connected (${data.latency_ms ?? 0}ms).`,
+            'ok'
+          );
+        } else {
+          onNotify(data.error || (isBn ? 'ডাটাবেস কানেকশন ব্যর্থ হয়েছে।' : 'Database connection failed.'), 'err');
+        }
+      }
+    } catch (err) {
+      if (notifyResult) {
+        onNotify((err as Error).message || (isBn ? 'ডাটাবেস স্ট্যাটাস যাচাই করা যায়নি।' : 'Could not check database status.'), 'err');
+      }
+    } finally {
+      setCheckingDbStatus(false);
+    }
+  };
+
   useEffect(() => {
     if (subTab === 'company') {
       void loadApkStatus();
+    } else if (subTab === 'backup' && canManageSms) {
+      void loadDbStatus(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subTab]);
 
   const inDateRange = (rawDate: string | undefined | null) => {
@@ -2310,7 +2353,109 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
       )}
 
       {subTab === 'backup' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="space-y-6">
+          {canManageSms && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Database className={`w-4 h-4 ${dbStatus?.connected ? 'text-emerald-600' : 'text-amber-600'}`} />
+                  <h3 className="text-sm font-display font-semibold">
+                    {isBn ? 'ডাটাবেস কানেকশন স্ট্যাটাস' : 'Database Connection Status'}
+                  </h3>
+                  {dbStatus && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                        dbStatus.connected
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                          : 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900'
+                      }`}
+                    >
+                      {dbStatus.connected
+                        ? isBn
+                          ? 'সংযুক্ত (Connected)'
+                          : 'Connected'
+                        : isBn
+                        ? 'সংযুক্ত নয় (Error)'
+                        : 'Disconnected'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={checkingDbStatus}
+                  onClick={() => void loadDbStatus(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingDbStatus ? 'animate-spin' : ''}`} />
+                  {isBn ? 'কানেকশন পরীক্ষা করুন' : 'Test Connection'}
+                </button>
+              </div>
+
+              {dbStatus ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-500">{isBn ? 'ডাটাবেস ইঞ্জিন' : 'Engine'}</div>
+                    <div className="font-semibold text-slate-900 dark:text-white mt-0.5">{dbStatus.provider_label}</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-500">{isBn ? 'পিং ল্যাটেন্সি' : 'Ping Latency'}</div>
+                    <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {dbStatus.latency_ms !== null ? `${dbStatus.latency_ms} ms` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-500">{isBn ? 'মোট টেবিল / কর্মী' : 'Tables / Users'}</div>
+                    <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {dbStatus.table_count ?? '—'} / {dbStatus.employee_count ?? '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-500">{isBn ? 'SSL নিরাপত্তা' : 'SSL Security'}</div>
+                    <div className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {dbStatus.db_engine === 'postgres'
+                        ? dbStatus.ssl_enabled
+                          ? isBn
+                            ? 'সক্রিয় (Required)'
+                            : 'Enabled'
+                          : isBn
+                          ? 'নিষ্ক্রিয়'
+                          : 'Disabled'
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500">
+                  {isBn ? 'ডাটাবেস সংযোগ যাচাই করতে "কানেকশন পরীক্ষা করুন" বাটনে ক্লিক করুন।' : 'Click "Test Connection" to inspect live database connectivity.'}
+                </div>
+              )}
+
+              {dbStatus?.error && (
+                <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+                  {dbStatus.error}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-3 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                {isBn ? (
+                  <>
+                    <strong>Vercel / Cloud Run / Local-এ Neon কানেক্ট করতে:</strong> Environment Variables সেটিংসে{' '}
+                    <code className="font-mono font-semibold text-slate-900 dark:text-white">DATABASE_URL</code> নামে আপনার Neon PostgreSQL
+                    কানেকশন স্ট্রিংটি যোগ করে সার্ভার রিডিপ্লয়/রিস্টার্ট করুন।{' '}
+                    <span className="text-slate-500">(SSL স্বয়ংক্রিয়ভাবে চালু থাকে।)</span>
+                  </>
+                ) : (
+                  <>
+                    <strong>Connecting Neon on Vercel / Cloud Run / Local:</strong> Add your Neon connection string as{' '}
+                    <code className="font-mono font-semibold text-slate-900 dark:text-white">DATABASE_URL</code> in Environment Variables and
+                    redeploy/restart. SSL is enabled automatically for Neon hosts.
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2395,6 +2540,7 @@ export const AdminReportsModule: React.FC<AdminReportsModuleProps> = ({
               <div className="text-slate-500">{t('adm.ownerOnly')}</div>
             )}
           </div>
+        </div>
         </div>
       )}
 
