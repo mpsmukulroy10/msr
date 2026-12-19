@@ -60,7 +60,10 @@ import type { CostingMethod } from './src/types/erp.ts';
 dotenv.config();
 
 let JWT_SECRET = (process.env.JWT_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
-const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
+const rawPort = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
+const PORT = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : 3000;
+let serverReady = false;
+let serverInitError: string | null = null;
 
 interface AuthPayload {
   id: number;
@@ -298,6 +301,8 @@ app.get('/api/v1/health', async (_req, res) => {
   const mongo = getMongoStatus();
   res.json({
     status: 'ok',
+    db_ready: serverReady,
+    db_init_error: serverInitError,
     api_version: '1.0.0',
     engine: 'SonaGrain-Node-Parity',
     db_engine: dbEngine,
@@ -311,6 +316,20 @@ app.get('/api/v1/health', async (_req, res) => {
     },
     timestamp: new Date().toISOString(),
   });
+});
+
+// Gate all /api/v1 routes except instant probes until DB initialization finishes
+app.use('/api/v1', async (req: Request, res: Response, next: NextFunction) => {
+  if (serverReady || req.path === '/health' || req.path === '/speed-probe') {
+    next();
+    return;
+  }
+  try {
+    await ensureServerInitialized();
+    next();
+  } catch (err) {
+    res.status(503).json({ error: (err as Error).message || 'Server is still initializing database' });
+  }
 });
 
 app.get(['/privacy-policy', '/privacy-policy.html'], (_req, res) => {
@@ -435,6 +454,13 @@ app.get(['/downloads/maya-special-rice.apk', '/api/v1/public/download-apk'], asy
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(localApk.path);
+    return;
+  }
+
+  try {
+    await ensureServerInitialized();
+  } catch (err) {
+    res.status(503).json({ error: (err as Error).message || 'Database initializing' });
     return;
   }
 
@@ -11381,13 +11407,19 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 let serverInitPromise: Promise<typeof app> | null = null;
 
 export async function ensureServerInitialized() {
+  if (serverReady) return app;
   if (!serverInitPromise) {
     serverInitPromise = (async () => {
+      serverInitError = null;
       await initDatabase();
       JWT_SECRET = await getOrCreateServerJwtSecret();
+      serverReady = true;
       return app;
     })().catch((err) => {
+      serverReady = false;
+      serverInitError = err instanceof Error ? err.message : String(err);
       serverInitPromise = null;
+      console.error('Database initialization error:', serverInitError);
       throw err;
     });
   }
@@ -11397,7 +11429,6 @@ export async function ensureServerInitialized() {
 export default app;
 
 async function startServer() {
-  await ensureServerInitialized();
   const httpServer = http.createServer(app);
 
   const distPath = path.resolve(process.cwd(), 'dist');
@@ -11431,9 +11462,13 @@ async function startServer() {
     process.exit(1);
   });
 
+  // Listen immediately so Cloud Run / container health probes pass without waiting on DB hydration
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`SonaGrain Rice Mill ERP running on http://0.0.0.0:${PORT} (${dbEngine}, ${isProdMode ? 'production' : 'dev'})`);
   });
+
+  // Start database initialization immediately in the background
+  void ensureServerInitialized().catch(() => undefined);
 
   let shuttingDown = false;
   const handleShutdown = () => {

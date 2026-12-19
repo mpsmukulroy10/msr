@@ -33,12 +33,29 @@ pg.types.setTypeParser(1114, (val: string) => val);
 pg.types.setTypeParser(1184, (val: string) => val);
 
 const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-const DATA_DIR = isServerlessRuntime
-  ? path.join(os.tmpdir(), 'sonagrain-data')
-  : path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function resolveWritableDataDir(): string {
+  const fallbackDir = path.join(os.tmpdir(), 'sonagrain-data');
+  if (isServerlessRuntime) {
+    if (!fs.existsSync(fallbackDir)) {
+      fs.mkdirSync(fallbackDir, { recursive: true });
+    }
+    return fallbackDir;
+  }
+  const localDir = path.resolve(process.cwd(), 'data');
+  try {
+    if (!fs.existsSync(localDir)) {
+      fs.mkdirSync(localDir, { recursive: true });
+    }
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch {
+    if (!fs.existsSync(fallbackDir)) {
+      fs.mkdirSync(fallbackDir, { recursive: true });
+    }
+    return fallbackDir;
+  }
 }
+const DATA_DIR = resolveWritableDataDir();
 
 export const DB_PATH = path.join(DATA_DIR, 'sonagrain.db');
 
@@ -2834,7 +2851,11 @@ export async function flushDatabaseSync(): Promise<void> {
 }
 
 export async function closeDatabaseConnections(): Promise<void> {
-  if (isMongo && sqliteDb) {
+  if (isPostgres && pgPool) {
+    await pgPool.end();
+  } else if (isMysql && mysqlPool) {
+    await mysqlPool.end();
+  } else if (isMongo && sqliteDb) {
     await flushMongoSync(sqliteDb);
     await closeMongo();
   }

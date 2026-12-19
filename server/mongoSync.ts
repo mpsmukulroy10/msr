@@ -126,9 +126,18 @@ export async function hydrateSqliteFromMongo(sqliteDb: Database.Database): Promi
     }
 
     const tableDocsMap = new Map<string, Array<Record<string, unknown>>>();
-    for (const table of ERP_TABLES) {
-      const docs = (await db.collection(table).find({}).toArray()) as Array<Record<string, unknown>>;
-      tableDocsMap.set(table, docs);
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < ERP_TABLES.length; i += BATCH_SIZE) {
+      const batch = ERP_TABLES.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map(async (table) => {
+          const docs = (await db.collection(table).find({}).toArray()) as Array<Record<string, unknown>>;
+          return [table, docs] as const;
+        })
+      );
+      for (const [table, docs] of results) {
+        tableDocsMap.set(table, docs);
+      }
     }
 
     sqliteDb.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;');

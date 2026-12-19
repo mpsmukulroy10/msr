@@ -12795,11 +12795,22 @@ async function startServer() {
       res.sendFile(path2.join(distPath, "index.html"));
     });
   }
+  httpServer.on("error", (err) => {
+    console.error("HTTP server error:", err);
+    process.exit(1);
+  });
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`SonaGrain Rice Mill ERP running on http://0.0.0.0:${PORT} (${dbEngine}, ${isProdMode ? "production" : "dev"})`);
   });
+  let shuttingDown = false;
   const handleShutdown = () => {
-    void closeDatabaseConnections().catch(() => void 0).finally(() => process.exit(0));
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(0), 3e3);
+    forceTimer.unref();
+    httpServer.close(() => {
+      void closeDatabaseConnections().catch(() => void 0).finally(() => process.exit(0));
+    });
   };
   process.once("SIGINT", handleShutdown);
   process.once("SIGTERM", handleShutdown);
