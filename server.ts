@@ -2320,28 +2320,55 @@ app.post('/api/v1/parties', authenticate, requirePermission('parties.manage'), a
   }
   const signedOpening = resolveSignedOpeningBalance(opening_balance, opening_balance_type, party_type);
   const activeVal = is_active === undefined ? 1 : is_active ? 1 : 0;
-  const seq = (await db.prepare('SELECT COALESCE(MAX(id), 0) + 1 as nextId FROM parties').get() as { nextId: number }).nextId;
   const prefix = party_type === 'SUPPLIER' ? 'SUP' : party_type === 'CUSTOMER' ? 'CUS' : 'BTH';
-  const partyCode = `${prefix}-${String(seq).padStart(3, '0')}`;
-  const info = await db
-    .prepare(
-      `INSERT INTO parties (party_code, party_type, name, contact_person, phone, email, tax_id, address, credit_limit, opening_balance, current_balance, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      partyCode,
-      party_type,
-      name.trim(),
-      contact_person || '',
-      phone || '',
-      email || '',
-      tax_id || '',
-      address || '',
-      Number(credit_limit || 0),
-      signedOpening,
-      signedOpening,
-      activeVal
-    );
+  const seqRow = (await db
+    .prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM parties')
+    .get()) as { next_id?: number | string; nextId?: number | string } | undefined;
+  let seq = Number(seqRow?.next_id ?? seqRow?.nextId ?? 1);
+  if (!Number.isFinite(seq) || seq < 1) seq = 1;
+
+  let partyCode = `${prefix}-${String(seq).padStart(3, '0')}`;
+  let info: { lastInsertRowid: number; changes: number } | null = null;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    partyCode = `${prefix}-${String(seq + attempt).padStart(3, '0')}`;
+    const exists = await db
+      .prepare('SELECT id FROM parties WHERE party_code = ?')
+      .get(partyCode);
+    if (exists) continue;
+    try {
+      info = await db
+        .prepare(
+          `INSERT INTO parties (party_code, party_type, name, contact_person, phone, email, tax_id, address, credit_limit, opening_balance, current_balance, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          partyCode,
+          party_type,
+          name.trim(),
+          contact_person || '',
+          phone || '',
+          email || '',
+          tax_id || '',
+          address || '',
+          Number(credit_limit || 0),
+          signedOpening,
+          signedOpening,
+          activeVal
+        );
+      break;
+    } catch (err) {
+      const msg = (err as Error).message || '';
+      if (msg.includes('parties_party_code_key') || msg.toLowerCase().includes('unique')) {
+        continue;
+      }
+      res.status(500).json({ error: msg || 'Failed to save party' });
+      return;
+    }
+  }
+  if (!info) {
+    res.status(500).json({ error: 'Could not generate a unique party code. Please retry.' });
+    return;
+  }
   const party = await db.prepare(`${ENRICHED_PARTIES_SQL} WHERE pt.id = ?`).get(info.lastInsertRowid);
   await writeAuditLog({
     employeeId: req.user!.id,
@@ -2432,7 +2459,11 @@ app.post('/api/v1/parties/import', authenticate, requirePermission('parties.mana
   const rawRows = body.rows as unknown[];
 
   await db.transaction(async () => {
-    let nextId = (await db.prepare('SELECT COALESCE(MAX(id), 0) + 1 as nextId FROM parties').get() as { nextId: number }).nextId;
+    const seqRow = (await db
+      .prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM parties')
+      .get()) as { next_id?: number | string; nextId?: number | string } | undefined;
+    let nextId = Number(seqRow?.next_id ?? seqRow?.nextId ?? 1);
+    if (!Number.isFinite(nextId) || nextId < 1) nextId = 1;
 
     for (let i = 0; i < rawRows.length; i++) {
       const rawRow = rawRows[i];

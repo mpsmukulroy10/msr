@@ -254,6 +254,13 @@ function normalizeSqlForPostgres(sql: string): string {
     }
   }
 
+  // PostgreSQL folds unquoted aliases to lowercase (e.g. nextId -> nextid).
+  // Preserve camelCase aliases outside single-quoted string literals so JS callers read row.nextId / row.maxRound.
+  out = out.replace(
+    /('(?:''|[^'])*')|\b([aA][sS])\s+([a-z][a-z0-9_]*[A-Z][a-zA-Z0-9_]*)\b/g,
+    (match, quotedStr, asKw, aliasName) => (quotedStr ? quotedStr : `${asKw} "${aliasName}"`)
+  );
+
   if (appendOnConflictDoNothing && !/\bON\s+CONFLICT\b/i.test(out)) {
     out = out.replace(/;?\s*$/, '') + ' ON CONFLICT DO NOTHING';
   }
