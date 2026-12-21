@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import type { Html5Qrcode as Html5QrcodeType } from 'html5-qrcode';
 import { Bluetooth, Camera, CheckCircle2, Clock, QrCode, Scale, Search, Trash2, Usb } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { apiGet, apiMutate } from '../services/api';
@@ -81,7 +81,7 @@ export const WeighbridgeQrModule: React.FC<WeighbridgeQrModuleProps> = ({
   const [qrImg, setQrImg] = useState('');
   const [recentScans, setRecentScans] = useState<RecentQrScan[]>(() => loadSavedQrScans(hideFinancials));
   const [scanningCamera, setScanningCamera] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scannerRef = useRef<Html5QrcodeType | null>(null);
 
   const netWeight = Math.max(0, Number((liveReading - tareWeight).toFixed(2)));
 
@@ -232,6 +232,7 @@ export const WeighbridgeQrModule: React.FC<WeighbridgeQrModuleProps> = ({
           setScanningCamera(false);
           return;
         }
+        const { Html5Qrcode } = await import('html5-qrcode');
         const html5Qr = new Html5Qrcode('qr-camera-reader');
         scannerRef.current = html5Qr;
         await html5Qr.start(

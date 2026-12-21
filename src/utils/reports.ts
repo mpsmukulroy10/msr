@@ -1,9 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import jsPDF from 'jspdf';
-import QRCode from 'qrcode';
-import * as XLSX from 'xlsx';
+import type { jsPDF as JsPdfType } from 'jspdf';
 import type { AppLang } from '../i18n/translations';
 import { getCompanyBranding } from './companySettings';
 import type {
@@ -63,7 +61,7 @@ async function shareNativeFile(filename: string, base64Data: string, title: stri
 }
 
 function deliverPdfDocument(
-  doc: jsPDF,
+  doc: JsPdfType,
   filename: string,
   title: string,
   mode: PdfDeliveryMode = 'open'
@@ -110,6 +108,7 @@ function deliverPdfDocument(
 }
 
 export async function generateQrDataUrl(text: string): Promise<string> {
+  const { default: QRCode } = await import('qrcode');
   return QRCode.toDataURL(text, {
     width: 220,
     margin: 2,
@@ -117,11 +116,12 @@ export async function generateQrDataUrl(text: string): Promise<string> {
   });
 }
 
-export function exportExcelWorkbook(
+export async function exportExcelWorkbook(
   filename: string,
   sheets: Array<{ name: string; rows: Record<string, unknown>[] }>,
   lang: AppLang = 'en'
 ) {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
   const branding = getCompanyBranding(lang);
   const ts = new Date().toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-IN');
@@ -743,6 +743,7 @@ async function renderUnicodeCanvasPdf(params: {
     fCtx.textAlign = 'left';
   });
 
+  const { default: jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: params.orientation, unit: 'pt', format: 'a4' });
   pages.forEach((pCanvas, idx) => {
     if (idx > 0) doc.addPage();
@@ -1278,14 +1279,15 @@ function drawSignatureFooter(
   ctx.textAlign = 'left';
 }
 
-function finalizeSingleCanvasPdf(
+async function finalizeSingleCanvasPdf(
   canvas: HTMLCanvasElement,
   filename: string,
   title: string,
   mode: PdfDeliveryMode = 'open'
-): string {
+): Promise<string> {
   const ptW = 595.28;
   const ptH = 841.89;
+  const { default: jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   doc.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, ptW, ptH, undefined, 'NONE');
   return deliverPdfDocument(doc, filename, title, mode);
@@ -3882,6 +3884,7 @@ export async function exportStockBatchQrLabelsPdf(params: {
   const cardH = (usableH - rowGap * (rowsPerPage - 1)) / rowsPerPage;
 
   const totalPages = Math.ceil(lots.length / cardsPerPage);
+  const { default: jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const loc = (v: unknown) => localizePdfText(v, lang);
 

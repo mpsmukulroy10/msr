@@ -323,7 +323,7 @@ function createPostgresPool(): PgPool {
       user: decodeURIComponent(parsed.username || process.env.DB_USER || process.env.PGUSER || 'postgres'),
       password: decodeURIComponent(parsed.password || process.env.DB_PASS || process.env.DB_PASSWORD || process.env.PGPASSWORD || ''),
       database: parsed.pathname.replace(/^\//, '') || process.env.DB_NAME || process.env.PGDATABASE || 'postgres',
-      max: 15,
+      max: Number(process.env.PG_POOL_MAX || 4),
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 15000,
       keepAlive: true,
@@ -339,7 +339,7 @@ function createPostgresPool(): PgPool {
     user: process.env.DB_USER || process.env.PGUSER || process.env.POSTGRES_USER || 'postgres',
     password: process.env.DB_PASS ?? process.env.DB_PASSWORD ?? process.env.PGPASSWORD ?? process.env.POSTGRES_PASSWORD ?? '',
     database: process.env.DB_NAME || process.env.PGDATABASE || process.env.POSTGRES_DB || 'app',
-    max: 15,
+    max: Number(process.env.PG_POOL_MAX || 4),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 15000,
     keepAlive: true,
@@ -1618,27 +1618,35 @@ async function initMysqlSchema(): Promise<void> {
   await ensureMysqlColumn('paddy_sales', 'chatal_batch_id', 'INT');
 }
 
-async function initPostgresSchema(): Promise<void> {
-  // Single batched check of existing tables & columns avoids ~75 sequential Neon round trips on cold start
-  const [tableRows, colRows] = await Promise.all([
+async function initPostgresSchema(): Promise<boolean> {
+  // Single batched check of existing tables, columns, and indexes avoids ~75+ sequential Neon round trips on cold start
+  const [tableRows, colRows, indexRows] = await Promise.all([
     db
       .prepare(`SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`)
       .all() as Promise<Array<{ table_name: string }>>,
     db
       .prepare(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`)
       .all() as Promise<Array<{ table_name: string; column_name: string }>>,
+    db
+      .prepare(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()`)
+      .all() as Promise<Array<{ indexname: string }>>,
   ]);
 
   const existingTables = new Set(tableRows.map((r) => r.table_name));
   const existingCols = new Set(colRows.map((r) => `${r.table_name}.${r.column_name}`));
+  const existingIndexes = new Set(indexRows.map((r) => r.indexname));
 
   const missingDdls = MYSQL_DDL_STATEMENTS.filter((ddl) => {
     const match = ddl.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([a-zA-Z0-9_]+)`?/i);
     return !match || !existingTables.has(match[1]);
   });
 
-  if (missingDdls.length > 0) {
+  const createdTables = missingDdls.length > 0;
+  const newlyCreatedTables = new Set<string>();
+  if (createdTables) {
     for (const ddl of missingDdls) {
+      const match = ddl.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([a-zA-Z0-9_]+)`?/i);
+      if (match) newlyCreatedTables.add(match[1]);
       await db.prepare(convertMysqlDdlToPostgres(ddl)).run();
     }
     await db.prepare('INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING').run();
@@ -1676,17 +1684,154 @@ async function initPostgresSchema(): Promise<void> {
     ['paddy_sales', 'chatal_batch_id', 'INTEGER'],
   ];
 
-  const alterStmts = requiredColumns
-    .filter(([tableName, colName]) => !existingCols.has(`${tableName}.${colName}`))
-    .map(([tableName, colName, defSql]) => `ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "${colName}" ${defSql};`);
+  const missingCols = requiredColumns.filter(([tableName, colName]) => !existingCols.has(`${tableName}.${colName}`));
+  const alterStmts = missingCols.map(
+    ([tableName, colName, defSql]) => `ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "${colName}" ${defSql};`
+  );
 
   if (alterStmts.length > 0) {
     await db.exec(alterStmts.join('\n'));
+    for (const [tableName, colName] of missingCols) {
+      existingCols.add(`${tableName}.${colName}`);
+    }
   }
 
-  if (missingDdls.length === 0) {
+  // Create missing PostgreSQL indexes in one batched exec; zero extra queries if all exist
+  const desiredIndexes: Array<[string, string, string[]]> = [
+    // inventory_lots
+    ['idx_inventory_lots_item_wh', 'inventory_lots', ['item_id', 'warehouse_id']],
+    ['idx_inventory_lots_warehouse', 'inventory_lots', ['warehouse_id']],
+    ['idx_inventory_lots_source', 'inventory_lots', ['source_type', 'source_id']],
+    ['idx_inventory_lots_origin_batch', 'inventory_lots', ['origin_batch_id']],
+    ['idx_inventory_lots_chatal_batch', 'inventory_lots', ['chatal_batch_id']],
+    ['idx_inventory_lots_received_at', 'inventory_lots', ['received_at']],
+    // stock_ledger
+    ['idx_stock_ledger_lot', 'stock_ledger', ['lot_id']],
+    ['idx_stock_ledger_item_wh', 'stock_ledger', ['item_id', 'warehouse_id']],
+    ['idx_stock_ledger_ref', 'stock_ledger', ['reference_type', 'reference_id']],
+    ['idx_stock_ledger_created_at', 'stock_ledger', ['created_at']],
+    // paddy_purchases & related
+    ['idx_paddy_purchases_supplier', 'paddy_purchases', ['supplier_id']],
+    ['idx_paddy_purchases_warehouse', 'paddy_purchases', ['warehouse_id']],
+    ['idx_paddy_purchases_item', 'paddy_purchases', ['item_id']],
+    ['idx_paddy_purchases_status', 'paddy_purchases', ['payment_status']],
+    ['idx_paddy_purchases_pricing_status', 'paddy_purchases', ['pricing_status']],
+    ['idx_paddy_purchases_created_at', 'paddy_purchases', ['created_at']],
+    ['idx_paddy_purchase_returns_purchase', 'paddy_purchase_returns', ['purchase_id']],
+    ['idx_paddy_purchase_returns_supplier', 'paddy_purchase_returns', ['supplier_id']],
+    ['idx_paddy_purchase_docs_purchase', 'paddy_purchase_documents', ['purchase_id']],
+    // stock_transfers
+    ['idx_stock_transfers_from_wh', 'stock_transfers', ['from_warehouse_id']],
+    ['idx_stock_transfers_to_wh', 'stock_transfers', ['to_warehouse_id']],
+    ['idx_stock_transfers_item', 'stock_transfers', ['item_id']],
+    ['idx_stock_transfers_created_at', 'stock_transfers', ['created_at']],
+    // paddy_sales & returns
+    ['idx_paddy_sales_customer', 'paddy_sales', ['customer_id']],
+    ['idx_paddy_sales_warehouse', 'paddy_sales', ['warehouse_id']],
+    ['idx_paddy_sales_item', 'paddy_sales', ['item_id']],
+    ['idx_paddy_sales_source_lot', 'paddy_sales', ['source_lot_id']],
+    ['idx_paddy_sales_chatal_batch', 'paddy_sales', ['chatal_batch_id']],
+    ['idx_paddy_sales_status', 'paddy_sales', ['payment_status']],
+    ['idx_paddy_sales_created_at', 'paddy_sales', ['created_at']],
+    ['idx_paddy_sale_returns_sale', 'paddy_sale_returns', ['sale_id']],
+    ['idx_paddy_sale_returns_customer', 'paddy_sale_returns', ['customer_id']],
+    // paddy_drying_batches
+    ['idx_paddy_drying_purchase', 'paddy_drying_batches', ['purchase_id']],
+    ['idx_paddy_drying_src_wh', 'paddy_drying_batches', ['source_warehouse_id']],
+    ['idx_paddy_drying_dst_wh', 'paddy_drying_batches', ['dest_warehouse_id']],
+    ['idx_paddy_drying_item', 'paddy_drying_batches', ['item_id']],
+    ['idx_paddy_drying_status', 'paddy_drying_batches', ['status']],
+    ['idx_paddy_drying_created_at', 'paddy_drying_batches', ['created_at']],
+    // production_batches & child tables
+    ['idx_prod_batches_src_wh', 'production_batches', ['source_warehouse_id']],
+    ['idx_prod_batches_item', 'production_batches', ['paddy_item_id']],
+    ['idx_prod_batches_chatal', 'production_batches', ['chatal_batch_id']],
+    ['idx_prod_batches_status', 'production_batches', ['status']],
+    ['idx_prod_batches_started_at', 'production_batches', ['started_at']],
+    ['idx_prod_outputs_batch', 'production_outputs', ['batch_id']],
+    ['idx_prod_outputs_item_wh', 'production_outputs', ['item_id', 'warehouse_id']],
+    ['idx_prod_outputs_lot', 'production_outputs', ['lot_id']],
+    ['idx_prod_inputs_batch', 'production_batch_inputs', ['batch_id']],
+    ['idx_prod_expenses_batch', 'production_batch_expenses', ['batch_id']],
+    ['idx_prod_expenses_status', 'production_batch_expenses', ['payment_status']],
+    ['idx_prod_exp_pay_expense', 'production_expense_payments', ['expense_id']],
+    ['idx_prod_exp_pay_batch', 'production_expense_payments', ['batch_id']],
+    // chatal_batches & child tables
+    ['idx_chatal_batches_wh', 'chatal_batches', ['chatal_warehouse_id']],
+    ['idx_chatal_batches_item', 'chatal_batches', ['paddy_item_id']],
+    ['idx_chatal_batches_status', 'chatal_batches', ['status']],
+    ['idx_chatal_batches_created_at', 'chatal_batches', ['created_at']],
+    ['idx_chatal_inputs_batch', 'chatal_batch_inputs', ['chatal_batch_id']],
+    ['idx_chatal_inputs_purchase', 'chatal_batch_inputs', ['purchase_id']],
+    ['idx_chatal_inputs_lot', 'chatal_batch_inputs', ['lot_id']],
+    ['idx_chatal_expenses_batch', 'chatal_batch_expenses', ['chatal_batch_id']],
+    ['idx_chatal_expenses_status', 'chatal_batch_expenses', ['payment_status']],
+    ['idx_chatal_exp_pay_expense', 'chatal_expense_payments', ['expense_id']],
+    ['idx_chatal_exp_pay_batch', 'chatal_expense_payments', ['chatal_batch_id']],
+    ['idx_chatal_dispatches_batch', 'chatal_batch_dispatches', ['chatal_batch_id']],
+    ['idx_chatal_dispatches_dest_lot', 'chatal_batch_dispatches', ['dest_lot_id']],
+    // sales_invoices & child tables
+    ['idx_sales_invoices_customer', 'sales_invoices', ['customer_id']],
+    ['idx_sales_invoices_status', 'sales_invoices', ['payment_status']],
+    ['idx_sales_invoices_created_at', 'sales_invoices', ['created_at']],
+    ['idx_sales_inv_items_invoice', 'sales_invoice_items', ['invoice_id']],
+    ['idx_sales_inv_items_item_wh', 'sales_invoice_items', ['item_id', 'warehouse_id']],
+    ['idx_sales_lot_alloc_invoice', 'sales_invoice_lot_allocations', ['invoice_id']],
+    ['idx_sales_lot_alloc_lot', 'sales_invoice_lot_allocations', ['lot_id']],
+    ['idx_sales_lot_alloc_batch', 'sales_invoice_lot_allocations', ['batch_id']],
+    ['idx_sales_returns_invoice', 'sales_returns', ['invoice_id']],
+    ['idx_sales_returns_customer', 'sales_returns', ['customer_id']],
+    // accounting, payments & ledgers
+    ['idx_journal_entries_date', 'journal_entries', ['entry_date']],
+    ['idx_journal_entries_ref', 'journal_entries', ['reference_type', 'reference_id']],
+    ['idx_journal_entries_created_at', 'journal_entries', ['created_at']],
+    ['idx_journal_lines_entry', 'journal_lines', ['journal_entry_id']],
+    ['idx_journal_lines_account', 'journal_lines', ['account_id']],
+    ['idx_journal_lines_party', 'journal_lines', ['party_id']],
+    ['idx_payments_party', 'payments', ['party_id']],
+    ['idx_payments_account', 'payments', ['account_id']],
+    ['idx_payments_direction', 'payments', ['direction']],
+    ['idx_payments_created_at', 'payments', ['created_at']],
+    ['idx_supplier_bag_ledger_supplier', 'supplier_bag_ledger', ['supplier_id']],
+    ['idx_supplier_bag_ledger_date', 'supplier_bag_ledger', ['entry_date']],
+    ['idx_supplier_bag_ledger_ref', 'supplier_bag_ledger', ['reference_type', 'reference_id']],
+    // misc operational tables
+    ['idx_weighbridge_linked', 'weighbridge_logs', ['linked_type', 'linked_id']],
+    ['idx_weighbridge_captured_at', 'weighbridge_logs', ['captured_at']],
+    ['idx_qr_tags_entity', 'qr_tags', ['entity_type', 'entity_id']],
+    ['idx_audit_logs_entity', 'audit_logs', ['entity_type', 'entity_id']],
+    ['idx_audit_logs_created_at', 'audit_logs', ['created_at']],
+    ['idx_sync_logs_status', 'sync_logs', ['status']],
+    ['idx_sync_logs_synced_at', 'sync_logs', ['synced_at']],
+    ['idx_items_category', 'items', ['category']],
+    ['idx_items_unit', 'items', ['unit']],
+    ['idx_parties_type', 'parties', ['party_type']],
+  ];
+
+  const missingIdxStmts = desiredIndexes
+    .filter(([idxName, tableName, cols]) => {
+      if (existingIndexes.has(idxName)) return false;
+      const tablePresent = existingTables.has(tableName) || newlyCreatedTables.has(tableName);
+      if (!tablePresent) return false;
+      if (!newlyCreatedTables.has(tableName) && cols.some((c) => !existingCols.has(`${tableName}.${c}`))) {
+        return false;
+      }
+      return true;
+    })
+    .map(
+      ([idxName, tableName, cols]) =>
+        `CREATE INDEX IF NOT EXISTS "${idxName}" ON "${tableName}" (${cols.map((c) => `"${c}"`).join(', ')});`
+    );
+
+  if (missingIdxStmts.length > 0) {
+    await db.exec(missingIdxStmts.join('\n'));
+  }
+
+  if (!createdTables) {
     await db.prepare('INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING').run();
   }
+
+  return createdTables;
 }
 
 async function initSqliteSchema(): Promise<void> {
@@ -2883,9 +3028,11 @@ async function initSqliteSchema(): Promise<void> {
 
 export async function initDatabase(): Promise<void> {
   let mongoHydrateResult: 'disabled' | 'hydrated' | 'empty' | 'error' = 'disabled';
+  let schemaJustCreated = false;
+  let seeded = false;
 
   if (isPostgres) {
-    await initPostgresSchema();
+    schemaJustCreated = await initPostgresSchema();
   } else if (isMysql) {
     await initMysqlSchema();
   } else {
@@ -2907,6 +3054,7 @@ export async function initDatabase(): Promise<void> {
   if (empCount === 0 || accCount === 0) {
     await seedInitialData();
     await seedMasterCatalogDefaults();
+    seeded = true;
   } else {
     await db
       .prepare(
@@ -2916,7 +3064,7 @@ export async function initDatabase(): Promise<void> {
   }
 
   await ensureGodownKeeperRoleAndUser();
-  if (isPostgres) {
+  if (isPostgres && (schemaJustCreated || seeded)) {
     await syncPostgresSequences();
   }
 

@@ -630,9 +630,18 @@ async function hydrateSqliteFromMongo(sqliteDb2) {
       );
     }
     const tableDocsMap = /* @__PURE__ */ new Map();
-    for (const table of ERP_TABLES) {
-      const docs = await db2.collection(table).find({}).toArray();
-      tableDocsMap.set(table, docs);
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < ERP_TABLES.length; i += BATCH_SIZE) {
+      const batch = ERP_TABLES.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map(async (table) => {
+          const docs = await db2.collection(table).find({}).toArray();
+          return [table, docs];
+        })
+      );
+      for (const [table, docs] of results) {
+        tableDocsMap.set(table, docs);
+      }
     }
     sqliteDb2.exec("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;");
     try {
@@ -765,12 +774,31 @@ pg.types.setTypeParser(1700, (val) => parseFloat(val));
 pg.types.setTypeParser(1114, (val) => val);
 pg.types.setTypeParser(1184, (val) => val);
 var isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-var DATA_DIR = isServerlessRuntime ? path.join(os.tmpdir(), "sonagrain-data") : path.resolve(process.cwd(), "data");
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function resolveWritableDataDir() {
+  const fallbackDir = path.join(os.tmpdir(), "sonagrain-data");
+  if (isServerlessRuntime) {
+    if (!fs.existsSync(fallbackDir)) {
+      fs.mkdirSync(fallbackDir, { recursive: true });
+    }
+    return fallbackDir;
+  }
+  const localDir = path.resolve(process.cwd(), "data");
+  try {
+    if (!fs.existsSync(localDir)) {
+      fs.mkdirSync(localDir, { recursive: true });
+    }
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch {
+    if (!fs.existsSync(fallbackDir)) {
+      fs.mkdirSync(fallbackDir, { recursive: true });
+    }
+    return fallbackDir;
+  }
 }
+var DATA_DIR = resolveWritableDataDir();
 var DB_PATH = path.join(DATA_DIR, "sonagrain.db");
-var rawDbUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.POSTGRESQL_URL || process.env.MYSQL_URL || process.env.MYSQL_PUBLIC_URL || process.env.MARIADB_URL || "").trim();
+var rawDbUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.POSTGRES_PRISMA_URL || process.env.DATABASE_URL_UNPOOLED || process.env.POSTGRES_URL_NON_POOLING || process.env.POSTGRESQL_URL || process.env.MYSQL_URL || process.env.MYSQL_PUBLIC_URL || process.env.MARIADB_URL || "").trim();
 var rawDbHost = (process.env.DB_HOST || process.env.MYSQL_HOST || process.env.MARIADB_HOST || process.env.PGHOST || process.env.POSTGRES_HOST || "").trim();
 var explicitClient = (process.env.DB_CLIENT || process.env.DB_TYPE || "").trim().toLowerCase();
 var isPostgres = Boolean(
@@ -844,6 +872,13 @@ function normalizeSqlForPostgres(sql) {
     sql = sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, "INSERT INTO ").trimEnd() + " ON CONFLICT (qr_code_uid) DO UPDATE SET entity_type = EXCLUDED.entity_type, entity_id = EXCLUDED.entity_id, entity_code = EXCLUDED.entity_code, payload_json = EXCLUDED.payload_json";
   } else if (/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+sync_logs\b/i.test(sql)) {
     sql = sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, "INSERT INTO ").trimEnd() + " ON CONFLICT (client_uuid) DO UPDATE SET device_id = EXCLUDED.device_id, client_type = EXCLUDED.client_type, endpoint = EXCLUDED.endpoint, status = EXCLUDED.status, conflict_reason = EXCLUDED.conflict_reason, response_json = EXCLUDED.response_json, employee_id = EXCLUDED.employee_id";
+  } else if (/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+app_meta\b/i.test(sql)) {
+    sql = sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, "INSERT INTO ").trimEnd() + " ON CONFLICT (meta_key) DO UPDATE SET meta_value = EXCLUDED.meta_value";
+  } else if (/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+employees\b/i.test(sql)) {
+    const colMatch = sql.match(/INSERT\s+OR\s+REPLACE\s+INTO\s+employees\s*\(([^)]+)\)/i);
+    const cols = colMatch ? colMatch[1].split(",").map((c) => c.trim().replace(/["`]/g, "")).filter((c) => c && c.toLowerCase() !== "id") : ["employee_code", "full_name", "email", "phone", "password_hash", "role_id", "is_active"];
+    const updates = cols.map((c) => `${c} = EXCLUDED.${c}`).join(", ");
+    sql = sql.replace(/^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+/i, "INSERT INTO ").trimEnd() + ` ON CONFLICT (id) DO UPDATE SET ${updates}`;
   }
   let appendOnConflictDoNothing = false;
   if (/^\s*INSERT\s+OR\s+IGNORE\s+INTO\b/i.test(sql)) {
@@ -878,6 +913,10 @@ function normalizeSqlForPostgres(sql) {
       out += ch;
     }
   }
+  out = out.replace(
+    /('(?:''|[^'])*')|\b([aA][sS])\s+([a-z][a-z0-9_]*[A-Z][a-zA-Z0-9_]*)\b/g,
+    (match, quotedStr, asKw, aliasName) => quotedStr ? quotedStr : `${asKw} "${aliasName}"`
+  );
   if (appendOnConflictDoNothing && !/\bON\s+CONFLICT\b/i.test(out)) {
     out = out.replace(/;?\s*$/, "") + " ON CONFLICT DO NOTHING";
   }
@@ -887,7 +926,7 @@ function normalizeSqlForPostgres(sql) {
   }
   return out;
 }
-function resolvePostgresSsl(sslModeParam, sslRootCertParam) {
+function resolvePostgresSsl(sslModeParam, sslRootCertParam, hostHint) {
   const mode = (sslModeParam || process.env.PGSSLMODE || "").toLowerCase();
   const explicitSsl = process.env.DB_SSL === "true" || process.env.DB_SSL === "1";
   if (mode === "disable" || process.env.DB_SSL === "false") {
@@ -903,7 +942,9 @@ function resolvePostgresSsl(sslModeParam, sslRootCertParam) {
       return { rejectUnauthorized: true, ca: fs.readFileSync(resolvedCaPath, "utf8") };
     }
   }
-  if (explicitSsl || ["require", "verify-ca", "verify-full", "prefer", "true", "1"].includes(mode)) {
+  const lowerHost = (hostHint || "").toLowerCase();
+  const isManagedCloudHost = lowerHost.includes("neon.tech") || lowerHost.includes("supabase.") || lowerHost.includes("railway.app") || lowerHost.includes("render.com") || lowerHost.includes("vercel-storage.com");
+  if (explicitSsl || isManagedCloudHost || ["require", "verify-ca", "verify-full", "prefer", "true", "1"].includes(mode)) {
     return { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === "true" };
   }
   return false;
@@ -913,25 +954,32 @@ function createPostgresPool() {
     const parsed = new URL(rawDbUrl);
     const sslMode = parsed.searchParams.get("sslmode") || parsed.searchParams.get("ssl") || "";
     const sslRootCert = parsed.searchParams.get("sslrootcert") || "";
-    const ssl2 = resolvePostgresSsl(sslMode, sslRootCert);
+    const ssl2 = resolvePostgresSsl(sslMode, sslRootCert, parsed.hostname);
     return new pg.Pool({
       host: parsed.hostname,
       port: Number(parsed.port || process.env.DB_PORT || process.env.PGPORT || 5432),
       user: decodeURIComponent(parsed.username || process.env.DB_USER || process.env.PGUSER || "postgres"),
       password: decodeURIComponent(parsed.password || process.env.DB_PASS || process.env.DB_PASSWORD || process.env.PGPASSWORD || ""),
       database: parsed.pathname.replace(/^\//, "") || process.env.DB_NAME || process.env.PGDATABASE || "postgres",
-      max: 10,
+      max: Number(process.env.PG_POOL_MAX || 4),
+      idleTimeoutMillis: 3e4,
+      connectionTimeoutMillis: 15e3,
+      keepAlive: true,
       ...ssl2 ? { ssl: ssl2 } : {}
     });
   }
-  const ssl = resolvePostgresSsl();
+  const host = rawDbHost || "127.0.0.1";
+  const ssl = resolvePostgresSsl(void 0, void 0, host);
   return new pg.Pool({
-    host: rawDbHost || "127.0.0.1",
+    host,
     port: Number(process.env.DB_PORT || process.env.PGPORT || process.env.POSTGRES_PORT || 5432),
     user: process.env.DB_USER || process.env.PGUSER || process.env.POSTGRES_USER || "postgres",
     password: process.env.DB_PASS ?? process.env.DB_PASSWORD ?? process.env.PGPASSWORD ?? process.env.POSTGRES_PASSWORD ?? "",
     database: process.env.DB_NAME || process.env.PGDATABASE || process.env.POSTGRES_DB || "app",
-    max: 10,
+    max: Number(process.env.PG_POOL_MAX || 4),
+    idleTimeoutMillis: 3e4,
+    connectionTimeoutMillis: 15e3,
+    keepAlive: true,
     ...ssl ? { ssl } : {}
   });
 }
@@ -976,6 +1024,9 @@ function createMysqlPool() {
 }
 if (isPostgres) {
   pgPool = createPostgresPool();
+  pgPool.on("error", (err) => {
+    console.error("PostgreSQL pool idle client error:", err.message);
+  });
 } else if (isMysql) {
   mysqlPool = createMysqlPool();
 } else {
@@ -1226,11 +1277,12 @@ async function resetAutoIncrement(tableName) {
 }
 async function syncPostgresSequences() {
   if (!isPostgres) return;
-  for (const tbl of SERIAL_ID_TABLES) {
-    await db.prepare(
-      `SELECT setval(pg_get_serial_sequence('${tbl}', 'id'), COALESCE((SELECT MAX(id) FROM "${tbl}"), 1), EXISTS(SELECT 1 FROM "${tbl}"))`
-    ).get();
-  }
+  const doLines = Array.from(SERIAL_ID_TABLES).map(
+    (tbl) => `PERFORM setval(pg_get_serial_sequence('${tbl}', 'id'), COALESCE((SELECT MAX(id) FROM "${tbl}"), 1), EXISTS(SELECT 1 FROM "${tbl}"));`
+  );
+  await db.exec(`DO $$ BEGIN
+${doLines.join("\n")}
+END $$;`);
 }
 async function ensureMysqlColumn(tableName, columnName, definitionSql) {
   const row = await db.prepare(
@@ -1239,15 +1291,6 @@ async function ensureMysqlColumn(tableName, columnName, definitionSql) {
   ).get(tableName, columnName);
   if (!row || Number(row.c) === 0) {
     await db.prepare(`ALTER TABLE \`${tableName}\` ADD COLUMN \`${columnName}\` ${definitionSql}`).run();
-  }
-}
-async function ensurePostgresColumn(tableName, columnName, definitionSql) {
-  const row = await db.prepare(
-    `SELECT COUNT(*) as c FROM information_schema.columns
-       WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`
-  ).get(tableName, columnName);
-  if (!row || Number(row.c) === 0) {
-    await db.prepare(`ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "${columnName}" ${definitionSql}`).run();
   }
 }
 function convertMysqlDdlToPostgres(ddl) {
@@ -2107,39 +2150,197 @@ async function initMysqlSchema() {
   await ensureMysqlColumn("paddy_sales", "chatal_batch_id", "INT");
 }
 async function initPostgresSchema() {
-  for (const ddl of MYSQL_DDL_STATEMENTS) {
-    await db.prepare(convertMysqlDdlToPostgres(ddl)).run();
+  const [tableRows, colRows, indexRows] = await Promise.all([
+    db.prepare(`SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`).all(),
+    db.prepare(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`).all(),
+    db.prepare(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()`).all()
+  ]);
+  const existingTables = new Set(tableRows.map((r) => r.table_name));
+  const existingCols = new Set(colRows.map((r) => `${r.table_name}.${r.column_name}`));
+  const existingIndexes = new Set(indexRows.map((r) => r.indexname));
+  const missingDdls = MYSQL_DDL_STATEMENTS.filter((ddl) => {
+    const match = ddl.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([a-zA-Z0-9_]+)`?/i);
+    return !match || !existingTables.has(match[1]);
+  });
+  const createdTables = missingDdls.length > 0;
+  const newlyCreatedTables = /* @__PURE__ */ new Set();
+  if (createdTables) {
+    for (const ddl of missingDdls) {
+      const match = ddl.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([a-zA-Z0-9_]+)`?/i);
+      if (match) newlyCreatedTables.add(match[1]);
+      await db.prepare(convertMysqlDdlToPostgres(ddl)).run();
+    }
+    await db.prepare("INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING").run();
   }
-  await db.prepare("INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING").run();
-  await ensurePostgresColumn("paddy_purchases", "pricing_status", "VARCHAR(30) NOT NULL DEFAULT 'PRICED'");
-  await ensurePostgresColumn("paddy_purchases", "paddy_condition", "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'");
-  await ensurePostgresColumn("paddy_purchases", "split_summary_json", "TEXT");
-  await ensurePostgresColumn("company_settings", "logo_data_url", "TEXT");
-  await ensurePostgresColumn("company_settings", "apk_download_url", "VARCHAR(1000) NOT NULL DEFAULT ''");
-  await ensurePostgresColumn("inventory_lots", "weight_pending", "SMALLINT NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("inventory_lots", "pending_cost_total", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("inventory_lots", "dispatched_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("inventory_lots", "dispatched_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("inventory_lots", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "purchase_id", "INTEGER");
-  await ensurePostgresColumn("paddy_drying_batches", "input_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "output_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "dispatched_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "weight_pending", "SMALLINT NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "exit_settlement_unit_kg", "DOUBLE PRECISION NOT NULL DEFAULT 75.5");
-  await ensurePostgresColumn("paddy_drying_batches", "exit_settlement_rate", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "exit_total_value", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_drying_batches", "notes", "TEXT");
-  await ensurePostgresColumn("paddy_sales", "source_lot_id", "INTEGER");
-  await ensurePostgresColumn("paddy_sales", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_sales", "returned_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("paddy_sales", "returned_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("sales_invoices", "returned_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("sales_invoices", "returned_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0");
-  await ensurePostgresColumn("inventory_lots", "chatal_batch_id", "INTEGER");
-  await ensurePostgresColumn("production_batches", "chatal_batch_id", "INTEGER");
-  await ensurePostgresColumn("paddy_sales", "chatal_batch_id", "INTEGER");
+  const requiredColumns = [
+    ["paddy_purchases", "pricing_status", "VARCHAR(30) NOT NULL DEFAULT 'PRICED'"],
+    ["paddy_purchases", "paddy_condition", "VARCHAR(20) NOT NULL DEFAULT 'RAW_WET'"],
+    ["paddy_purchases", "split_summary_json", "TEXT"],
+    ["company_settings", "logo_data_url", "TEXT"],
+    ["company_settings", "apk_download_url", "VARCHAR(1000) NOT NULL DEFAULT ''"],
+    ["inventory_lots", "weight_pending", "SMALLINT NOT NULL DEFAULT 0"],
+    ["inventory_lots", "pending_cost_total", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["inventory_lots", "dispatched_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["inventory_lots", "dispatched_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["inventory_lots", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "purchase_id", "INTEGER"],
+    ["paddy_drying_batches", "input_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "output_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "dispatched_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "weight_pending", "SMALLINT NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "exit_settlement_unit_kg", "DOUBLE PRECISION NOT NULL DEFAULT 75.5"],
+    ["paddy_drying_batches", "exit_settlement_rate", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "exit_total_value", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["paddy_drying_batches", "notes", "TEXT"],
+    ["paddy_sales", "source_lot_id", "INTEGER"],
+    ["paddy_sales", "extra_torn_bags", "INTEGER NOT NULL DEFAULT 0"],
+    ["paddy_sales", "returned_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["paddy_sales", "returned_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["sales_invoices", "returned_qty_kg", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["sales_invoices", "returned_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0"],
+    ["inventory_lots", "chatal_batch_id", "INTEGER"],
+    ["production_batches", "chatal_batch_id", "INTEGER"],
+    ["paddy_sales", "chatal_batch_id", "INTEGER"]
+  ];
+  const missingCols = requiredColumns.filter(([tableName, colName]) => !existingCols.has(`${tableName}.${colName}`));
+  const alterStmts = missingCols.map(
+    ([tableName, colName, defSql]) => `ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "${colName}" ${defSql};`
+  );
+  if (alterStmts.length > 0) {
+    await db.exec(alterStmts.join("\n"));
+    for (const [tableName, colName] of missingCols) {
+      existingCols.add(`${tableName}.${colName}`);
+    }
+  }
+  const desiredIndexes = [
+    // inventory_lots
+    ["idx_inventory_lots_item_wh", "inventory_lots", ["item_id", "warehouse_id"]],
+    ["idx_inventory_lots_warehouse", "inventory_lots", ["warehouse_id"]],
+    ["idx_inventory_lots_source", "inventory_lots", ["source_type", "source_id"]],
+    ["idx_inventory_lots_origin_batch", "inventory_lots", ["origin_batch_id"]],
+    ["idx_inventory_lots_chatal_batch", "inventory_lots", ["chatal_batch_id"]],
+    ["idx_inventory_lots_received_at", "inventory_lots", ["received_at"]],
+    // stock_ledger
+    ["idx_stock_ledger_lot", "stock_ledger", ["lot_id"]],
+    ["idx_stock_ledger_item_wh", "stock_ledger", ["item_id", "warehouse_id"]],
+    ["idx_stock_ledger_ref", "stock_ledger", ["reference_type", "reference_id"]],
+    ["idx_stock_ledger_created_at", "stock_ledger", ["created_at"]],
+    // paddy_purchases & related
+    ["idx_paddy_purchases_supplier", "paddy_purchases", ["supplier_id"]],
+    ["idx_paddy_purchases_warehouse", "paddy_purchases", ["warehouse_id"]],
+    ["idx_paddy_purchases_item", "paddy_purchases", ["item_id"]],
+    ["idx_paddy_purchases_status", "paddy_purchases", ["payment_status"]],
+    ["idx_paddy_purchases_pricing_status", "paddy_purchases", ["pricing_status"]],
+    ["idx_paddy_purchases_created_at", "paddy_purchases", ["created_at"]],
+    ["idx_paddy_purchase_returns_purchase", "paddy_purchase_returns", ["purchase_id"]],
+    ["idx_paddy_purchase_returns_supplier", "paddy_purchase_returns", ["supplier_id"]],
+    ["idx_paddy_purchase_docs_purchase", "paddy_purchase_documents", ["purchase_id"]],
+    // stock_transfers
+    ["idx_stock_transfers_from_wh", "stock_transfers", ["from_warehouse_id"]],
+    ["idx_stock_transfers_to_wh", "stock_transfers", ["to_warehouse_id"]],
+    ["idx_stock_transfers_item", "stock_transfers", ["item_id"]],
+    ["idx_stock_transfers_created_at", "stock_transfers", ["created_at"]],
+    // paddy_sales & returns
+    ["idx_paddy_sales_customer", "paddy_sales", ["customer_id"]],
+    ["idx_paddy_sales_warehouse", "paddy_sales", ["warehouse_id"]],
+    ["idx_paddy_sales_item", "paddy_sales", ["item_id"]],
+    ["idx_paddy_sales_source_lot", "paddy_sales", ["source_lot_id"]],
+    ["idx_paddy_sales_chatal_batch", "paddy_sales", ["chatal_batch_id"]],
+    ["idx_paddy_sales_status", "paddy_sales", ["payment_status"]],
+    ["idx_paddy_sales_created_at", "paddy_sales", ["created_at"]],
+    ["idx_paddy_sale_returns_sale", "paddy_sale_returns", ["sale_id"]],
+    ["idx_paddy_sale_returns_customer", "paddy_sale_returns", ["customer_id"]],
+    // paddy_drying_batches
+    ["idx_paddy_drying_purchase", "paddy_drying_batches", ["purchase_id"]],
+    ["idx_paddy_drying_src_wh", "paddy_drying_batches", ["source_warehouse_id"]],
+    ["idx_paddy_drying_dst_wh", "paddy_drying_batches", ["dest_warehouse_id"]],
+    ["idx_paddy_drying_item", "paddy_drying_batches", ["item_id"]],
+    ["idx_paddy_drying_status", "paddy_drying_batches", ["status"]],
+    ["idx_paddy_drying_created_at", "paddy_drying_batches", ["created_at"]],
+    // production_batches & child tables
+    ["idx_prod_batches_src_wh", "production_batches", ["source_warehouse_id"]],
+    ["idx_prod_batches_item", "production_batches", ["paddy_item_id"]],
+    ["idx_prod_batches_chatal", "production_batches", ["chatal_batch_id"]],
+    ["idx_prod_batches_status", "production_batches", ["status"]],
+    ["idx_prod_batches_started_at", "production_batches", ["started_at"]],
+    ["idx_prod_outputs_batch", "production_outputs", ["batch_id"]],
+    ["idx_prod_outputs_item_wh", "production_outputs", ["item_id", "warehouse_id"]],
+    ["idx_prod_outputs_lot", "production_outputs", ["lot_id"]],
+    ["idx_prod_inputs_batch", "production_batch_inputs", ["batch_id"]],
+    ["idx_prod_expenses_batch", "production_batch_expenses", ["batch_id"]],
+    ["idx_prod_expenses_status", "production_batch_expenses", ["payment_status"]],
+    ["idx_prod_exp_pay_expense", "production_expense_payments", ["expense_id"]],
+    ["idx_prod_exp_pay_batch", "production_expense_payments", ["batch_id"]],
+    // chatal_batches & child tables
+    ["idx_chatal_batches_wh", "chatal_batches", ["chatal_warehouse_id"]],
+    ["idx_chatal_batches_item", "chatal_batches", ["paddy_item_id"]],
+    ["idx_chatal_batches_status", "chatal_batches", ["status"]],
+    ["idx_chatal_batches_created_at", "chatal_batches", ["created_at"]],
+    ["idx_chatal_inputs_batch", "chatal_batch_inputs", ["chatal_batch_id"]],
+    ["idx_chatal_inputs_purchase", "chatal_batch_inputs", ["purchase_id"]],
+    ["idx_chatal_inputs_lot", "chatal_batch_inputs", ["lot_id"]],
+    ["idx_chatal_expenses_batch", "chatal_batch_expenses", ["chatal_batch_id"]],
+    ["idx_chatal_expenses_status", "chatal_batch_expenses", ["payment_status"]],
+    ["idx_chatal_exp_pay_expense", "chatal_expense_payments", ["expense_id"]],
+    ["idx_chatal_exp_pay_batch", "chatal_expense_payments", ["chatal_batch_id"]],
+    ["idx_chatal_dispatches_batch", "chatal_batch_dispatches", ["chatal_batch_id"]],
+    ["idx_chatal_dispatches_dest_lot", "chatal_batch_dispatches", ["dest_lot_id"]],
+    // sales_invoices & child tables
+    ["idx_sales_invoices_customer", "sales_invoices", ["customer_id"]],
+    ["idx_sales_invoices_status", "sales_invoices", ["payment_status"]],
+    ["idx_sales_invoices_created_at", "sales_invoices", ["created_at"]],
+    ["idx_sales_inv_items_invoice", "sales_invoice_items", ["invoice_id"]],
+    ["idx_sales_inv_items_item_wh", "sales_invoice_items", ["item_id", "warehouse_id"]],
+    ["idx_sales_lot_alloc_invoice", "sales_invoice_lot_allocations", ["invoice_id"]],
+    ["idx_sales_lot_alloc_lot", "sales_invoice_lot_allocations", ["lot_id"]],
+    ["idx_sales_lot_alloc_batch", "sales_invoice_lot_allocations", ["batch_id"]],
+    ["idx_sales_returns_invoice", "sales_returns", ["invoice_id"]],
+    ["idx_sales_returns_customer", "sales_returns", ["customer_id"]],
+    // accounting, payments & ledgers
+    ["idx_journal_entries_date", "journal_entries", ["entry_date"]],
+    ["idx_journal_entries_ref", "journal_entries", ["reference_type", "reference_id"]],
+    ["idx_journal_entries_created_at", "journal_entries", ["created_at"]],
+    ["idx_journal_lines_entry", "journal_lines", ["journal_entry_id"]],
+    ["idx_journal_lines_account", "journal_lines", ["account_id"]],
+    ["idx_journal_lines_party", "journal_lines", ["party_id"]],
+    ["idx_payments_party", "payments", ["party_id"]],
+    ["idx_payments_account", "payments", ["account_id"]],
+    ["idx_payments_direction", "payments", ["direction"]],
+    ["idx_payments_created_at", "payments", ["created_at"]],
+    ["idx_supplier_bag_ledger_supplier", "supplier_bag_ledger", ["supplier_id"]],
+    ["idx_supplier_bag_ledger_date", "supplier_bag_ledger", ["entry_date"]],
+    ["idx_supplier_bag_ledger_ref", "supplier_bag_ledger", ["reference_type", "reference_id"]],
+    // misc operational tables
+    ["idx_weighbridge_linked", "weighbridge_logs", ["linked_type", "linked_id"]],
+    ["idx_weighbridge_captured_at", "weighbridge_logs", ["captured_at"]],
+    ["idx_qr_tags_entity", "qr_tags", ["entity_type", "entity_id"]],
+    ["idx_audit_logs_entity", "audit_logs", ["entity_type", "entity_id"]],
+    ["idx_audit_logs_created_at", "audit_logs", ["created_at"]],
+    ["idx_sync_logs_status", "sync_logs", ["status"]],
+    ["idx_sync_logs_synced_at", "sync_logs", ["synced_at"]],
+    ["idx_items_category", "items", ["category"]],
+    ["idx_items_unit", "items", ["unit"]],
+    ["idx_parties_type", "parties", ["party_type"]]
+  ];
+  const missingIdxStmts = desiredIndexes.filter(([idxName, tableName, cols]) => {
+    if (existingIndexes.has(idxName)) return false;
+    const tablePresent = existingTables.has(tableName) || newlyCreatedTables.has(tableName);
+    if (!tablePresent) return false;
+    if (!newlyCreatedTables.has(tableName) && cols.some((c) => !existingCols.has(`${tableName}.${c}`))) {
+      return false;
+    }
+    return true;
+  }).map(
+    ([idxName, tableName, cols]) => `CREATE INDEX IF NOT EXISTS "${idxName}" ON "${tableName}" (${cols.map((c) => `"${c}"`).join(", ")});`
+  );
+  if (missingIdxStmts.length > 0) {
+    await db.exec(missingIdxStmts.join("\n"));
+  }
+  if (!createdTables) {
+    await db.prepare("INSERT INTO company_settings (id) VALUES (1) ON CONFLICT DO NOTHING").run();
+  }
+  return createdTables;
 }
 async function initSqliteSchema() {
   await db.exec(`
@@ -3299,8 +3500,10 @@ async function initSqliteSchema() {
 }
 async function initDatabase() {
   let mongoHydrateResult = "disabled";
+  let schemaJustCreated = false;
+  let seeded = false;
   if (isPostgres) {
-    await initPostgresSchema();
+    schemaJustCreated = await initPostgresSchema();
   } else if (isMysql) {
     await initMysqlSchema();
   } else {
@@ -3312,18 +3515,25 @@ async function initDatabase() {
       mongoHydrateResult = await hydrateSqliteFromMongo(sqliteDb);
     }
   }
-  const empCount = Number((await db.prepare("SELECT COUNT(*) as c FROM employees").get()).c);
-  const accCount = Number((await db.prepare("SELECT COUNT(*) as c FROM accounts").get()).c);
+  const [empCountRow, accCountRow] = await Promise.all([
+    db.prepare("SELECT COUNT(*) as c FROM employees").get(),
+    db.prepare("SELECT COUNT(*) as c FROM accounts").get()
+  ]);
+  const empCount = Number(empCountRow.c);
+  const accCount = Number(accCountRow.c);
   if (empCount === 0 || accCount === 0) {
     await seedInitialData();
     await seedMasterCatalogDefaults();
+    seeded = true;
   } else {
     await db.prepare(
       "INSERT OR IGNORE INTO accounts (account_code, name, account_type, balance, is_system) VALUES ('2002', 'Accrued Milling & Vendor Expenses Payable', 'LIABILITY', 0, 1)"
     ).run();
   }
   await ensureGodownKeeperRoleAndUser();
-  await syncPostgresSequences();
+  if (isPostgres && (schemaJustCreated || seeded)) {
+    await syncPostgresSequences();
+  }
   if (isMongo) {
     await seedMongooseAuthIfEmpty();
     if (sqliteDb) {
@@ -3340,8 +3550,83 @@ async function flushDatabaseSync() {
     await flushMongoSync(sqliteDb);
   }
 }
+async function getDatabaseDiagnostics() {
+  const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
+  let hostHint = rawDbHost;
+  let sslModeHint = "";
+  if (rawDbUrl && /^postgres(ql)?:\/\//i.test(rawDbUrl)) {
+    try {
+      const parsed = new URL(rawDbUrl);
+      hostHint = parsed.hostname;
+      sslModeHint = parsed.searchParams.get("sslmode") || parsed.searchParams.get("ssl") || "";
+    } catch {
+    }
+  }
+  const isNeon = hostHint.toLowerCase().includes("neon.tech");
+  const providerLabel = isPostgres ? isNeon ? "Neon PostgreSQL" : "PostgreSQL" : isMysql ? "MySQL / MariaDB" : isMongo ? "MongoDB (Mongoose)" : "SQLite (Local File)";
+  const sslEnabled = isPostgres ? Boolean(resolvePostgresSsl(sslModeHint, void 0, hostHint)) : false;
+  const envConfigured = Boolean(rawDbUrl || rawDbHost || getMongoUri());
+  const start = Date.now();
+  try {
+    await db.prepare("SELECT 1 AS ok").get();
+    const latencyMs = Date.now() - start;
+    let tableCount = null;
+    let employeeCount = null;
+    if (isPostgres) {
+      const [tblRow, empRow] = await Promise.all([
+        db.prepare("SELECT COUNT(*)::int AS c FROM information_schema.tables WHERE table_schema = 'public'").get(),
+        db.prepare("SELECT COUNT(*)::int AS c FROM employees").get()
+      ]);
+      tableCount = tblRow ? Number(tblRow.c) : null;
+      employeeCount = empRow ? Number(empRow.c) : null;
+    } else if (isMysql) {
+      const [tblRow, empRow] = await Promise.all([
+        db.prepare("SELECT COUNT(*) AS c FROM information_schema.tables WHERE table_schema = DATABASE()").get(),
+        db.prepare("SELECT COUNT(*) AS c FROM employees").get()
+      ]);
+      tableCount = tblRow ? Number(tblRow.c) : null;
+      employeeCount = empRow ? Number(empRow.c) : null;
+    } else {
+      const [tblRow, empRow] = await Promise.all([
+        db.prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get(),
+        db.prepare("SELECT COUNT(*) AS c FROM employees").get()
+      ]);
+      tableCount = tblRow ? Number(tblRow.c) : null;
+      employeeCount = empRow ? Number(empRow.c) : null;
+    }
+    return {
+      connected: true,
+      db_engine: dbEngine,
+      provider_label: providerLabel,
+      ssl_enabled: sslEnabled,
+      latency_ms: latencyMs,
+      table_count: tableCount,
+      employee_count: employeeCount,
+      env_configured: envConfigured,
+      error: null,
+      checked_at: checkedAt
+    };
+  } catch (err) {
+    return {
+      connected: false,
+      db_engine: dbEngine,
+      provider_label: providerLabel,
+      ssl_enabled: sslEnabled,
+      latency_ms: null,
+      table_count: null,
+      employee_count: null,
+      env_configured: envConfigured,
+      error: err.message || "Database ping failed",
+      checked_at: checkedAt
+    };
+  }
+}
 async function closeDatabaseConnections() {
-  if (isMongo && sqliteDb) {
+  if (isPostgres && pgPool) {
+    await pgPool.end();
+  } else if (isMysql && mysqlPool) {
+    await mysqlPool.end();
+  } else if (isMongo && sqliteDb) {
     await flushMongoSync(sqliteDb);
     await closeMongo();
   }
@@ -4352,36 +4637,60 @@ async function sendTestSmsMessage(params) {
 // server.ts
 dotenv2.config();
 var JWT_SECRET = (process.env.JWT_SECRET || "").trim() || crypto4.randomBytes(32).toString("hex");
-var PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3e3);
+var rawPort = Number(process.env.PORT || process.env.SERVER_PORT || 3e3);
+var PORT = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : 3e3;
+var serverReady = false;
+var serverInitError = null;
+var AUTH_USER_CACHE_TTL_MS = 2e4;
+var authUserCache = /* @__PURE__ */ new Map();
+function invalidateAuthUserCache(employeeId) {
+  if (typeof employeeId === "number" && Number.isFinite(employeeId)) {
+    authUserCache.delete(employeeId);
+  } else {
+    authUserCache.clear();
+  }
+}
 async function getEmployeeWithPermissions(employeeId) {
+  const now = Date.now();
+  const cached = authUserCache.get(employeeId);
+  if (cached && cached.expiresAt > now) {
+    return cached.user;
+  }
+  let result = null;
   if (isMongooseConnected()) {
     const mongoUser = await getEmployeeWithPermissionsMongo(employeeId);
-    if (mongoUser) return mongoUser;
-    return null;
+    result = mongoUser || null;
+  } else {
+    const emp = await db.prepare(
+      `SELECT e.id, e.employee_code, e.full_name, e.email, e.role_id, e.is_active,
+                r.code as role_code, r.name as role_name
+         FROM employees e
+         JOIN roles r ON r.id = e.role_id
+         WHERE e.id = ?`
+    ).get(employeeId);
+    if (emp && emp.is_active) {
+      const permRows = await db.prepare(
+        `SELECT p.perm_key FROM role_permissions rp
+           JOIN permissions p ON p.id = rp.permission_id
+           WHERE rp.role_id = ?`
+      ).all(emp.role_id);
+      result = {
+        id: emp.id,
+        employee_code: emp.employee_code,
+        full_name: emp.full_name,
+        email: emp.email,
+        role_id: emp.role_id,
+        role_code: emp.role_code,
+        role_name: emp.role_name,
+        permissions: permRows.map((p) => p.perm_key)
+      };
+    }
   }
-  const emp = await db.prepare(
-    `SELECT e.id, e.employee_code, e.full_name, e.email, e.role_id, e.is_active,
-              r.code as role_code, r.name as role_name
-       FROM employees e
-       JOIN roles r ON r.id = e.role_id
-       WHERE e.id = ?`
-  ).get(employeeId);
-  if (!emp || !emp.is_active) return null;
-  const permRows = await db.prepare(
-    `SELECT p.perm_key FROM role_permissions rp
-       JOIN permissions p ON p.id = rp.permission_id
-       WHERE rp.role_id = ?`
-  ).all(emp.role_id);
-  return {
-    id: emp.id,
-    employee_code: emp.employee_code,
-    full_name: emp.full_name,
-    email: emp.email,
-    role_id: emp.role_id,
-    role_code: emp.role_code,
-    role_name: emp.role_name,
-    permissions: permRows.map((p) => p.perm_key)
-  };
+  if (authUserCache.size > 500) {
+    authUserCache.clear();
+  }
+  authUserCache.set(employeeId, { user: result, expiresAt: now + AUTH_USER_CACHE_TTL_MS });
+  return result;
 }
 async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -4539,6 +4848,8 @@ app.get("/api/v1/health", async (_req, res) => {
   const mongo = getMongoStatus();
   res.json({
     status: "ok",
+    db_ready: serverReady,
+    db_init_error: serverInitError,
     api_version: "1.0.0",
     engine: "SonaGrain-Node-Parity",
     db_engine: dbEngine,
@@ -4552,6 +4863,26 @@ app.get("/api/v1/health", async (_req, res) => {
     },
     timestamp: (/* @__PURE__ */ new Date()).toISOString()
   });
+});
+app.get("/api/v1/admin/db-status", authenticate, async (req, res) => {
+  if (!req.user || req.user.role_code !== "OWNER" && req.user.role_code !== "MANAGER") {
+    res.status(403).json({ error: "Only Owner or Manager can inspect database status" });
+    return;
+  }
+  const diagnostics = await getDatabaseDiagnostics();
+  res.json(diagnostics);
+});
+app.use("/api/v1", async (req, res, next) => {
+  if (serverReady || req.path === "/health" || req.path === "/speed-probe") {
+    next();
+    return;
+  }
+  try {
+    await ensureServerInitialized();
+    next();
+  } catch (err) {
+    res.status(503).json({ error: err.message || "Server is still initializing database" });
+  }
 });
 app.get(["/privacy-policy", "/privacy-policy.html"], (_req, res) => {
   const candidates = [
@@ -4663,6 +4994,12 @@ app.get(["/downloads/maya-special-rice.apk", "/api/v1/public/download-apk"], asy
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-cache");
     res.sendFile(localApk.path);
+    return;
+  }
+  try {
+    await ensureServerInitialized();
+  } catch (err) {
+    res.status(503).json({ error: err.message || "Database initializing" });
     return;
   }
   const company = await db.prepare("SELECT apk_download_url FROM company_settings WHERE id = 1").get();
@@ -4791,8 +5128,13 @@ async function markAdminSetupClaimed() {
   await db.prepare("INSERT OR REPLACE INTO app_meta (meta_key, meta_value) VALUES ('admin_setup_claimed', '1')").run();
 }
 app.get("/api/v1/auth/setup-status", async (_req, res) => {
-  const setup_required = await isAdminSetupRequired();
-  res.json({ setup_required });
+  try {
+    const setup_required = await isAdminSetupRequired();
+    res.json({ setup_required });
+  } catch (err) {
+    console.error("setup-status error:", err);
+    res.status(500).json({ error: err.message || "Failed to check setup status" });
+  }
 });
 app.post("/api/v1/auth/setup-admin", async (req, res) => {
   const allowed = await isAdminSetupRequired();
@@ -4874,38 +5216,49 @@ app.post("/api/v1/auth/setup-admin", async (req, res) => {
   }
 });
 app.post("/api/v1/auth/login", async (req, res) => {
-  const { email, password } = req.body;
-  if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
-    res.status(400).json({ error: "Email and password are required" });
-    return;
+  try {
+    const { email, password } = req.body;
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
+      res.status(400).json({ error: "Email and password are required" });
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const useMongoose = isMongooseConnected();
+    const emp = useMongoose ? await findEmployeeByEmailMongo(cleanEmail) : await db.prepare("SELECT id, password_hash, is_active FROM employees WHERE email = ?").get(cleanEmail);
+    if (!emp || !emp.is_active || !bcrypt3.compareSync(password, emp.password_hash)) {
+      res.status(401).json({ error: "Invalid employee credentials" });
+      return;
+    }
+    const nowStr = formatUtcDateTime();
+    if (useMongoose) {
+      await updateEmployeeLastLoginMongo(emp.id, nowStr);
+      await db.prepare("UPDATE employees SET last_login_at = ? WHERE id = ?").run(nowStr, emp.id);
+    } else {
+      await db.prepare("UPDATE employees SET last_login_at = datetime('now') WHERE id = ?").run(emp.id);
+    }
+    await markAdminSetupClaimed();
+    const user = await getEmployeeWithPermissions(emp.id);
+    if (!user) {
+      res.status(401).json({ error: "Employee account is inactive or missing" });
+      return;
+    }
+    const token = jwt.sign({ sub: user.id, role: user.role_code }, JWT_SECRET, { expiresIn: "24h" });
+    await writeAuditLog({
+      employeeId: user.id,
+      employeeName: user.full_name,
+      action: "LOGIN",
+      entityType: "EMPLOYEE",
+      entityId: user.employee_code,
+      ipAddress: req.ip,
+      deviceType: req.headers["x-client-type"] || "WEB_PWA"
+    }).catch((auditErr) => {
+      console.error("LOGIN audit log warning:", auditErr);
+    });
+    res.json({ token, user });
+  } catch (err) {
+    console.error("Login error:", err);
+    res.status(500).json({ error: err.message || "Login failed due to server error" });
   }
-  const cleanEmail = email.trim().toLowerCase();
-  const useMongoose = isMongooseConnected();
-  const emp = useMongoose ? await findEmployeeByEmailMongo(cleanEmail) : await db.prepare("SELECT id, password_hash, is_active FROM employees WHERE email = ?").get(cleanEmail);
-  if (!emp || !emp.is_active || !bcrypt3.compareSync(password, emp.password_hash)) {
-    res.status(401).json({ error: "Invalid employee credentials" });
-    return;
-  }
-  const nowStr = formatUtcDateTime();
-  if (useMongoose) {
-    await updateEmployeeLastLoginMongo(emp.id, nowStr);
-    await db.prepare("UPDATE employees SET last_login_at = ? WHERE id = ?").run(nowStr, emp.id);
-  } else {
-    await db.prepare("UPDATE employees SET last_login_at = datetime('now') WHERE id = ?").run(emp.id);
-  }
-  await markAdminSetupClaimed();
-  const user = await getEmployeeWithPermissions(emp.id);
-  const token = jwt.sign({ sub: user.id, role: user.role_code }, JWT_SECRET, { expiresIn: "24h" });
-  await writeAuditLog({
-    employeeId: user.id,
-    employeeName: user.full_name,
-    action: "LOGIN",
-    entityType: "EMPLOYEE",
-    entityId: user.employee_code,
-    ipAddress: req.ip,
-    deviceType: req.headers["x-client-type"] || "WEB_PWA"
-  });
-  res.json({ token, user });
 });
 app.get("/api/v1/auth/me", authenticate, async (req, res) => {
   res.json({ user: req.user });
@@ -5243,6 +5596,7 @@ app.get("/api/v1/master", authenticate, async (req, res) => {
   res.json({ warehouses, units, categories, items, parties, accounts, roles, company_settings });
 });
 app.get("/api/v1/company-settings", async (_req, res) => {
+  res.set("Cache-Control", "private, max-age=30, stale-while-revalidate=120");
   const company = await db.prepare("SELECT * FROM company_settings WHERE id = 1").get();
   res.json({ company });
 });
@@ -5724,6 +6078,7 @@ app.delete("/api/v1/items/:id", authenticate, requirePermission("stock.transfer"
   res.json({ deleted: true, id });
 });
 app.get("/api/v1/product-units", authenticate, async (_req, res) => {
+  res.set("Cache-Control", "private, max-age=30, stale-while-revalidate=120");
   const units = await db.prepare(
     `SELECT u.*, (SELECT COUNT(*) FROM items i WHERE i.unit = u.code) as product_count
        FROM product_units u ORDER BY u.id ASC`
@@ -5860,6 +6215,7 @@ app.delete("/api/v1/product-units/:id", authenticate, requirePermission("stock.t
   res.json({ deleted: true, id });
 });
 app.get("/api/v1/product-categories", authenticate, async (_req, res) => {
+  res.set("Cache-Control", "private, max-age=30, stale-while-revalidate=120");
   const categories = await db.prepare(
     `SELECT c.*, (SELECT COUNT(*) FROM items i WHERE i.category = c.code) as product_count
        FROM product_categories c ORDER BY c.id ASC`
@@ -6048,26 +6404,48 @@ app.post("/api/v1/parties", authenticate, requirePermission("parties.manage"), a
   }
   const signedOpening = resolveSignedOpeningBalance(opening_balance, opening_balance_type, party_type);
   const activeVal = is_active === void 0 ? 1 : is_active ? 1 : 0;
-  const seq = (await db.prepare("SELECT COALESCE(MAX(id), 0) + 1 as nextId FROM parties").get()).nextId;
   const prefix = party_type === "SUPPLIER" ? "SUP" : party_type === "CUSTOMER" ? "CUS" : "BTH";
-  const partyCode = `${prefix}-${String(seq).padStart(3, "0")}`;
-  const info = await db.prepare(
-    `INSERT INTO parties (party_code, party_type, name, contact_person, phone, email, tax_id, address, credit_limit, opening_balance, current_balance, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    partyCode,
-    party_type,
-    name.trim(),
-    contact_person || "",
-    phone || "",
-    email || "",
-    tax_id || "",
-    address || "",
-    Number(credit_limit || 0),
-    signedOpening,
-    signedOpening,
-    activeVal
-  );
+  const seqRow = await db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM parties").get();
+  let seq = Number(seqRow?.next_id ?? seqRow?.nextId ?? 1);
+  if (!Number.isFinite(seq) || seq < 1) seq = 1;
+  let partyCode = `${prefix}-${String(seq).padStart(3, "0")}`;
+  let info = null;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    partyCode = `${prefix}-${String(seq + attempt).padStart(3, "0")}`;
+    const exists = await db.prepare("SELECT id FROM parties WHERE party_code = ?").get(partyCode);
+    if (exists) continue;
+    try {
+      info = await db.prepare(
+        `INSERT INTO parties (party_code, party_type, name, contact_person, phone, email, tax_id, address, credit_limit, opening_balance, current_balance, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        partyCode,
+        party_type,
+        name.trim(),
+        contact_person || "",
+        phone || "",
+        email || "",
+        tax_id || "",
+        address || "",
+        Number(credit_limit || 0),
+        signedOpening,
+        signedOpening,
+        activeVal
+      );
+      break;
+    } catch (err) {
+      const msg = err.message || "";
+      if (msg.includes("parties_party_code_key") || msg.toLowerCase().includes("unique")) {
+        continue;
+      }
+      res.status(500).json({ error: msg || "Failed to save party" });
+      return;
+    }
+  }
+  if (!info) {
+    res.status(500).json({ error: "Could not generate a unique party code. Please retry." });
+    return;
+  }
   const party = await db.prepare(`${ENRICHED_PARTIES_SQL} WHERE pt.id = ?`).get(info.lastInsertRowid);
   await writeAuditLog({
     employeeId: req.user.id,
@@ -6143,7 +6521,9 @@ app.post("/api/v1/parties/import", authenticate, requirePermission("parties.mana
   const errorRows = [];
   const rawRows = body.rows;
   await db.transaction(async () => {
-    let nextId = (await db.prepare("SELECT COALESCE(MAX(id), 0) + 1 as nextId FROM parties").get()).nextId;
+    const seqRow = await db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM parties").get();
+    let nextId = Number(seqRow?.next_id ?? seqRow?.nextId ?? 1);
+    if (!Number.isFinite(nextId) || nextId < 1) nextId = 1;
     for (let i = 0; i < rawRows.length; i++) {
       const rawRow = rawRows[i];
       if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
@@ -8564,20 +8944,28 @@ async function getEnrichedChatalBatch(chatalId) {
        WHERE ce.chatal_batch_id = ?
        ORDER BY ce.id DESC`
   ).all(chatalId);
-  const getExpPays = db.prepare(
-    `SELECT cep.*, a.name as account_name, emp.full_name as paid_by_name
-     FROM chatal_expense_payments cep
-     JOIN accounts a ON a.id = cep.account_id
-     LEFT JOIN employees emp ON emp.id = cep.paid_by
-     WHERE cep.expense_id = ?
-     ORDER BY cep.id DESC`
-  );
-  const expenses = await Promise.all(
-    expensesRaw.map(async (exp) => ({
-      ...exp,
-      payment_logs: await getExpPays.all(exp.id)
-    }))
-  );
+  const expIds = expensesRaw.map((exp) => Number(exp.id));
+  const expPaysByExp = /* @__PURE__ */ new Map();
+  if (expIds.length > 0) {
+    const placeholders = expIds.map(() => "?").join(",");
+    const allExpPays = await db.prepare(
+      `SELECT cep.*, a.name as account_name, emp.full_name as paid_by_name
+         FROM chatal_expense_payments cep
+         JOIN accounts a ON a.id = cep.account_id
+         LEFT JOIN employees emp ON emp.id = cep.paid_by
+         WHERE cep.expense_id IN (${placeholders})
+         ORDER BY cep.id DESC`
+    ).all(...expIds);
+    for (const p of allExpPays) {
+      const eid = Number(p.expense_id);
+      if (!expPaysByExp.has(eid)) expPaysByExp.set(eid, []);
+      expPaysByExp.get(eid).push(p);
+    }
+  }
+  const expenses = expensesRaw.map((exp) => ({
+    ...exp,
+    payment_logs: expPaysByExp.get(Number(exp.id)) || []
+  }));
   const dispatches = await db.prepare(
     `SELECT cd.*, wf.name as from_warehouse_name, wt.name as dest_warehouse_name, i.name as item_name,
               l.lot_code, l.remaining_bags as lot_remaining_bags, l.remaining_qty_kg as lot_remaining_qty_kg,
@@ -8622,29 +9010,60 @@ async function getEnrichedChatalBatch(chatalId) {
        WHERE pb.chatal_batch_id = ?
        ORDER BY pb.id DESC`
   ).all(chatalId);
-  const linkedCrushing = await Promise.all(
-    linkedCrushingRaw.map(async (cb) => {
-      const bid = Number(cb.id);
-      const salesAgg = await db.prepare(
-        `SELECT COALESCE(SUM(sale_amount), 0) as rev, COALESCE(SUM(cost_amount), 0) as cogs
-           FROM sales_invoice_lot_allocations WHERE batch_id = ?`
-      ).get(bid);
-      const stockAgg = await db.prepare(
-        `SELECT COALESCE(SUM(remaining_qty_kg * unit_cost_per_kg), 0) as unsold_val,
-                  COALESCE(SUM(remaining_qty_kg), 0) as unsold_kg
+  const crushingBatchIds = linkedCrushingRaw.map((cb) => Number(cb.id));
+  const salesAggByBatch = /* @__PURE__ */ new Map();
+  const stockAggByBatch = /* @__PURE__ */ new Map();
+  if (crushingBatchIds.length > 0) {
+    const placeholders = crushingBatchIds.map(() => "?").join(",");
+    const batchIdSet = new Set(crushingBatchIds);
+    const [salesAggRows, stockLotRows] = await Promise.all([
+      db.prepare(
+        `SELECT batch_id, COALESCE(SUM(sale_amount), 0) as rev, COALESCE(SUM(cost_amount), 0) as cogs
+           FROM sales_invoice_lot_allocations
+           WHERE batch_id IN (${placeholders})
+           GROUP BY batch_id`
+      ).all(...crushingBatchIds),
+      db.prepare(
+        `SELECT origin_batch_id, source_type, source_id, remaining_qty_kg, unit_cost_per_kg
            FROM inventory_lots
-           WHERE (origin_batch_id = ? OR (source_type = 'PRODUCTION_OUTPUT' AND source_id = ?)) AND remaining_qty_kg > 0.0001`
-      ).get(bid, bid);
-      const extraOverhead = Number(cb.mill_labor_cost || 0) + Number(cb.mill_elec_cost || 0) + Number(cb.mill_fuel_cost || 0) + Number(cb.mill_mach_cost || 0) + Number(cb.mill_pack_cost || 0);
-      return {
-        ...cb,
-        realized_milled_revenue: Number(Number(salesAgg.rev || 0).toFixed(2)),
-        unsold_milled_value: Number(Number(stockAgg.unsold_val || 0).toFixed(2)),
-        unsold_milled_kg: Number(Number(stockAgg.unsold_kg || 0).toFixed(2)),
-        extra_milling_overhead: Number(extraOverhead.toFixed(2))
-      };
-    })
-  );
+           WHERE (origin_batch_id IN (${placeholders}) OR (source_type = 'PRODUCTION_OUTPUT' AND source_id IN (${placeholders})))
+             AND remaining_qty_kg > 0.0001`
+      ).all(...crushingBatchIds, ...crushingBatchIds)
+    ]);
+    for (const row of salesAggRows) {
+      salesAggByBatch.set(Number(row.batch_id), { rev: Number(row.rev || 0), cogs: Number(row.cogs || 0) });
+    }
+    for (const lot of stockLotRows) {
+      const matched = /* @__PURE__ */ new Set();
+      if (lot.origin_batch_id != null && batchIdSet.has(Number(lot.origin_batch_id))) {
+        matched.add(Number(lot.origin_batch_id));
+      }
+      if (lot.source_type === "PRODUCTION_OUTPUT" && lot.source_id != null && batchIdSet.has(Number(lot.source_id))) {
+        matched.add(Number(lot.source_id));
+      }
+      const kg = Number(lot.remaining_qty_kg || 0);
+      const val = kg * Number(lot.unit_cost_per_kg || 0);
+      for (const bid of matched) {
+        const cur = stockAggByBatch.get(bid) || { unsold_val: 0, unsold_kg: 0 };
+        cur.unsold_val += val;
+        cur.unsold_kg += kg;
+        stockAggByBatch.set(bid, cur);
+      }
+    }
+  }
+  const linkedCrushing = linkedCrushingRaw.map((cb) => {
+    const bid = Number(cb.id);
+    const salesAgg = salesAggByBatch.get(bid) || { rev: 0, cogs: 0 };
+    const stockAgg = stockAggByBatch.get(bid) || { unsold_val: 0, unsold_kg: 0 };
+    const extraOverhead = Number(cb.mill_labor_cost || 0) + Number(cb.mill_elec_cost || 0) + Number(cb.mill_fuel_cost || 0) + Number(cb.mill_mach_cost || 0) + Number(cb.mill_pack_cost || 0);
+    return {
+      ...cb,
+      realized_milled_revenue: Number(Number(salesAgg.rev || 0).toFixed(2)),
+      unsold_milled_value: Number(Number(stockAgg.unsold_val || 0).toFixed(2)),
+      unsold_milled_kg: Number(Number(stockAgg.unsold_kg || 0).toFixed(2)),
+      extra_milling_overhead: Number(extraOverhead.toFixed(2))
+    };
+  });
   const resolveLotVal = (l) => Number(l.weight_pending || 0) === 1 ? Number(l.pending_cost_total || 0) : Number(l.remaining_qty_kg || 0) * Number(l.unit_cost_per_kg || 0);
   let chatalRemBags = 0;
   let chatalRemKg = 0;
@@ -9580,20 +9999,28 @@ async function getEnrichedProductionBatch(batchId) {
        WHERE e.batch_id = ?
        ORDER BY e.id DESC`
   ).all(batchId);
-  const getExpPayments = db.prepare(
-    `SELECT pep.*, a.name as account_name, emp.full_name as paid_by_name
-     FROM production_expense_payments pep
-     JOIN accounts a ON a.id = pep.account_id
-     LEFT JOIN employees emp ON emp.id = pep.paid_by
-     WHERE pep.expense_id = ?
-     ORDER BY pep.id DESC`
-  );
-  const expenseLogs = await Promise.all(
-    expensesRaw.map(async (exp) => ({
-      ...exp,
-      payment_logs: await getExpPayments.all(exp.id)
-    }))
-  );
+  const prodExpIds = expensesRaw.map((exp) => Number(exp.id));
+  const prodExpPaysByExp = /* @__PURE__ */ new Map();
+  if (prodExpIds.length > 0) {
+    const placeholders = prodExpIds.map(() => "?").join(",");
+    const allProdExpPays = await db.prepare(
+      `SELECT pep.*, a.name as account_name, emp.full_name as paid_by_name
+         FROM production_expense_payments pep
+         JOIN accounts a ON a.id = pep.account_id
+         LEFT JOIN employees emp ON emp.id = pep.paid_by
+         WHERE pep.expense_id IN (${placeholders})
+         ORDER BY pep.id DESC`
+    ).all(...prodExpIds);
+    for (const p of allProdExpPays) {
+      const eid = Number(p.expense_id);
+      if (!prodExpPaysByExp.has(eid)) prodExpPaysByExp.set(eid, []);
+      prodExpPaysByExp.get(eid).push(p);
+    }
+  }
+  const expenseLogs = expensesRaw.map((exp) => ({
+    ...exp,
+    payment_logs: prodExpPaysByExp.get(Number(exp.id)) || []
+  }));
   const expensePaymentReceipts = await db.prepare(
     `SELECT pep.*, a.name as account_name, emp.full_name as paid_by_name,
               pbe.expense_category, pbe.vendor_name, pbe.total_amount as expense_total
@@ -10691,30 +11118,25 @@ app.delete("/api/v1/supplier-bags/:id", authenticate, async (req, res) => {
 });
 app.get("/api/v1/sales-invoices", authenticate, async (req, res) => {
   if (rejectPhysicalOnlyUser(req, res)) return;
-  const invoices = await db.prepare(
-    `SELECT s.*, pt.name as customer_name
-       FROM sales_invoices s
-       JOIN parties pt ON pt.id = s.customer_id
-       ORDER BY s.id DESC`
-  ).all();
-  const getLines = db.prepare(
-    `SELECT sii.*, i.name as item_name, w.name as warehouse_name
-     FROM sales_invoice_items sii
-     JOIN items i ON i.id = sii.item_id
-     JOIN warehouses w ON w.id = sii.warehouse_id
-     WHERE sii.invoice_id = ?`
-  );
-  const returnsRaw = await db.prepare(
-    `SELECT r.*, r.total_qty_kg as return_qty_kg, r.total_bags as return_bags,
-              si.invoice_no, pt.name as customer_name,
-              a.name as account_name, emp.full_name as created_by_name
-       FROM sales_returns r
-       JOIN sales_invoices si ON si.id = r.invoice_id
-       JOIN parties pt ON pt.id = r.customer_id
-       LEFT JOIN accounts a ON a.id = r.account_id
-       LEFT JOIN employees emp ON emp.id = r.created_by
-       ORDER BY r.id DESC`
-  ).all();
+  const [invoices, returnsRaw] = await Promise.all([
+    db.prepare(
+      `SELECT s.*, pt.name as customer_name
+         FROM sales_invoices s
+         JOIN parties pt ON pt.id = s.customer_id
+         ORDER BY s.id DESC`
+    ).all(),
+    db.prepare(
+      `SELECT r.*, r.total_qty_kg as return_qty_kg, r.total_bags as return_bags,
+                si.invoice_no, pt.name as customer_name,
+                a.name as account_name, emp.full_name as created_by_name
+         FROM sales_returns r
+         JOIN sales_invoices si ON si.id = r.invoice_id
+         JOIN parties pt ON pt.id = r.customer_id
+         LEFT JOIN accounts a ON a.id = r.account_id
+         LEFT JOIN employees emp ON emp.id = r.created_by
+         ORDER BY r.id DESC`
+    ).all()
+  ]);
   const returnsByInv = /* @__PURE__ */ new Map();
   const returnedByLineId = /* @__PURE__ */ new Map();
   for (const r of returnsRaw) {
@@ -10738,25 +11160,40 @@ app.get("/api/v1/sales-invoices", authenticate, async (req, res) => {
     if (!returnsByInv.has(iid)) returnsByInv.set(iid, []);
     returnsByInv.get(iid).push({ ...r, items: parsedItems });
   }
-  const enrichedInvoices = await Promise.all(
-    invoices.map(async (inv) => {
-      const lines = await getLines.all(inv.id);
-      return {
-        ...inv,
-        returned_qty_kg: Number(inv.returned_qty_kg || 0),
-        returned_amount: Number(inv.returned_amount || 0),
-        return_logs: returnsByInv.get(Number(inv.id)) || [],
-        items: lines.map((l) => {
-          const retInfo = returnedByLineId.get(Number(l.id));
-          return {
-            ...l,
-            returned_qty_kg: retInfo?.qty ?? 0,
-            returned_bags: retInfo?.bags ?? 0
-          };
-        })
-      };
-    })
-  );
+  const invIds = invoices.map((inv) => Number(inv.id));
+  const linesByInv = /* @__PURE__ */ new Map();
+  if (invIds.length > 0) {
+    const placeholders = invIds.map(() => "?").join(",");
+    const allLines = await db.prepare(
+      `SELECT sii.*, i.name as item_name, w.name as warehouse_name
+         FROM sales_invoice_items sii
+         JOIN items i ON i.id = sii.item_id
+         JOIN warehouses w ON w.id = sii.warehouse_id
+         WHERE sii.invoice_id IN (${placeholders})`
+    ).all(...invIds);
+    for (const l of allLines) {
+      const iid = Number(l.invoice_id);
+      if (!linesByInv.has(iid)) linesByInv.set(iid, []);
+      linesByInv.get(iid).push(l);
+    }
+  }
+  const enrichedInvoices = invoices.map((inv) => {
+    const lines = linesByInv.get(Number(inv.id)) || [];
+    return {
+      ...inv,
+      returned_qty_kg: Number(inv.returned_qty_kg || 0),
+      returned_amount: Number(inv.returned_amount || 0),
+      return_logs: returnsByInv.get(Number(inv.id)) || [],
+      items: lines.map((l) => {
+        const retInfo = returnedByLineId.get(Number(l.id));
+        return {
+          ...l,
+          returned_qty_kg: retInfo?.qty ?? 0,
+          returned_bags: retInfo?.bags ?? 0
+        };
+      })
+    };
+  });
   res.json({
     invoices: enrichedInvoices
   });
@@ -11243,42 +11680,50 @@ app.get("/api/v1/delivery-challans", authenticate, async (_req, res) => {
        JOIN parties pt ON pt.id = s.customer_id
        ORDER BY s.id DESC`
   ).all();
-  const getInvLines = db.prepare(
-    `SELECT sii.warehouse_id, w.name as warehouse_name, sii.item_id, i.name as item_name,
-            sii.bag_count, sii.pack_size_kg, sii.qty_kg
-     FROM sales_invoice_items sii
-     JOIN items i ON i.id = sii.item_id
-     JOIN warehouses w ON w.id = sii.warehouse_id
-     WHERE sii.invoice_id = ?
-     ORDER BY sii.id ASC`
-  );
-  const invoiceChallans = await Promise.all(
-    invoices.map(async (inv) => {
-      const lines = await getInvLines.all(inv.id);
-      const cleanItems = lines.map((l) => ({
-        warehouse_id: Number(l.warehouse_id),
-        warehouse_name: String(l.warehouse_name || ""),
-        item_id: Number(l.item_id),
-        item_name: String(l.item_name || ""),
-        bag_count: Number(l.bag_count || 0),
-        pack_size_kg: Number(l.pack_size_kg || 0),
-        qty_kg: Number(l.qty_kg || 0)
-      }));
-      return {
-        source_type: "SALES_INVOICE",
-        source_id: Number(inv.id),
-        challan_no: String(inv.invoice_no),
-        ref_challan_no: "",
-        customer_name: String(inv.customer_name || ""),
-        vehicle_no: String(inv.vehicle_no || ""),
-        qr_code_uid: String(inv.qr_code_uid || ""),
-        created_at: String(inv.created_at || ""),
-        total_bags: cleanItems.reduce((s, x) => s + x.bag_count, 0),
-        total_qty_kg: Number(cleanItems.reduce((s, x) => s + x.qty_kg, 0).toFixed(3)),
-        items: cleanItems
-      };
-    })
-  );
+  const challanInvIds = invoices.map((inv) => Number(inv.id));
+  const invLinesMap = /* @__PURE__ */ new Map();
+  if (challanInvIds.length > 0) {
+    const placeholders = challanInvIds.map(() => "?").join(",");
+    const allChallanLines = await db.prepare(
+      `SELECT sii.invoice_id, sii.warehouse_id, w.name as warehouse_name, sii.item_id, i.name as item_name,
+                sii.bag_count, sii.pack_size_kg, sii.qty_kg
+         FROM sales_invoice_items sii
+         JOIN items i ON i.id = sii.item_id
+         JOIN warehouses w ON w.id = sii.warehouse_id
+         WHERE sii.invoice_id IN (${placeholders})
+         ORDER BY sii.id ASC`
+    ).all(...challanInvIds);
+    for (const l of allChallanLines) {
+      const iid = Number(l.invoice_id);
+      if (!invLinesMap.has(iid)) invLinesMap.set(iid, []);
+      invLinesMap.get(iid).push(l);
+    }
+  }
+  const invoiceChallans = invoices.map((inv) => {
+    const lines = invLinesMap.get(Number(inv.id)) || [];
+    const cleanItems = lines.map((l) => ({
+      warehouse_id: Number(l.warehouse_id),
+      warehouse_name: String(l.warehouse_name || ""),
+      item_id: Number(l.item_id),
+      item_name: String(l.item_name || ""),
+      bag_count: Number(l.bag_count || 0),
+      pack_size_kg: Number(l.pack_size_kg || 0),
+      qty_kg: Number(l.qty_kg || 0)
+    }));
+    return {
+      source_type: "SALES_INVOICE",
+      source_id: Number(inv.id),
+      challan_no: String(inv.invoice_no),
+      ref_challan_no: "",
+      customer_name: String(inv.customer_name || ""),
+      vehicle_no: String(inv.vehicle_no || ""),
+      qr_code_uid: String(inv.qr_code_uid || ""),
+      created_at: String(inv.created_at || ""),
+      total_bags: cleanItems.reduce((s, x) => s + x.bag_count, 0),
+      total_qty_kg: Number(cleanItems.reduce((s, x) => s + x.qty_kg, 0).toFixed(3)),
+      items: cleanItems
+    };
+  });
   const paddySales = await db.prepare(
     `SELECT ps.id, ps.sale_no, ps.challan_no, ps.warehouse_id, w.name as warehouse_name,
               ps.item_id, i.name as item_name, ps.bag_count, ps.jute_bag_count, ps.plastic_bag_count,
@@ -11457,24 +11902,43 @@ app.get("/api/v1/qr/registry", authenticate, async (req, res) => {
   });
 });
 app.get("/api/v1/accounting", authenticate, requirePermission("accounting.view"), async (_req, res) => {
-  const accounts = await db.prepare("SELECT * FROM accounts ORDER BY account_code ASC").all();
-  const payments = await db.prepare(
-    `SELECT pay.*, pt.name as party_name, pt.party_code, pt.party_type, a.name as account_name
-       FROM payments pay
-       JOIN parties pt ON pt.id = pay.party_id
-       JOIN accounts a ON a.id = pay.account_id
-       ORDER BY pay.id DESC LIMIT 200`
-  ).all();
-  const entries = await db.prepare("SELECT * FROM journal_entries ORDER BY id DESC LIMIT 150").all();
-  const getLines = db.prepare(
-    `SELECT jl.account_id, jl.debit, jl.credit, a.account_code, a.name as account_name
-     FROM journal_lines jl
-     JOIN accounts a ON a.id = jl.account_id
-     WHERE jl.journal_entry_id = ?`
-  );
-  const enrichedEntries = await Promise.all(
-    entries.map(async (e) => ({ ...e, lines: await getLines.all(e.id) }))
-  );
+  const [accounts, payments, entries] = await Promise.all([
+    db.prepare("SELECT * FROM accounts ORDER BY account_code ASC").all(),
+    db.prepare(
+      `SELECT pay.*, pt.name as party_name, pt.party_code, pt.party_type, a.name as account_name
+         FROM payments pay
+         JOIN parties pt ON pt.id = pay.party_id
+         JOIN accounts a ON a.id = pay.account_id
+         ORDER BY pay.id DESC LIMIT 200`
+    ).all(),
+    db.prepare("SELECT * FROM journal_entries ORDER BY id DESC LIMIT 150").all()
+  ]);
+  const entryIds = entries.map((e) => Number(e.id));
+  const linesByEntry = /* @__PURE__ */ new Map();
+  if (entryIds.length > 0) {
+    const placeholders = entryIds.map(() => "?").join(",");
+    const allLines = await db.prepare(
+      `SELECT jl.journal_entry_id, jl.account_id, jl.debit, jl.credit, a.account_code, a.name as account_name
+         FROM journal_lines jl
+         JOIN accounts a ON a.id = jl.account_id
+         WHERE jl.journal_entry_id IN (${placeholders})`
+    ).all(...entryIds);
+    for (const l of allLines) {
+      const jeid = Number(l.journal_entry_id);
+      if (!linesByEntry.has(jeid)) linesByEntry.set(jeid, []);
+      linesByEntry.get(jeid).push({
+        account_id: l.account_id,
+        debit: l.debit,
+        credit: l.credit,
+        account_code: l.account_code,
+        account_name: l.account_name
+      });
+    }
+  }
+  const enrichedEntries = entries.map((e) => ({
+    ...e,
+    lines: linesByEntry.get(Number(e.id)) || []
+  }));
   res.json({
     accounts,
     payments,
@@ -12261,6 +12725,7 @@ app.post("/api/v1/employees", authenticate, requirePermission("employees.manage"
         entityId: rawDoc.employee_code,
         afterObj: { full_name: rawDoc.full_name, email: rawDoc.email, role_id: rawDoc.role_id }
       });
+      invalidateAuthUserCache(rawDoc.id);
       res.status(201).json({ employee });
       return;
     }
@@ -12279,6 +12744,7 @@ app.post("/api/v1/employees", authenticate, requirePermission("employees.manage"
       `SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, e.role_id, e.is_active, r.code as role_code, r.name as role_name
          FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?`
     ).get(info.lastInsertRowid);
+    invalidateAuthUserCache(Number(info.lastInsertRowid));
     res.status(201).json({ employee: created });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -12340,6 +12806,7 @@ app.put("/api/v1/employees/:id", authenticate, requirePermission("employees.mana
           password_changed: Boolean(nextPassHash)
         }
       });
+      invalidateAuthUserCache(targetId);
       res.json({ employee: result.employee });
       return;
     } catch (err) {
@@ -12416,6 +12883,7 @@ app.put("/api/v1/employees/:id", authenticate, requirePermission("employees.mana
         password_changed: Boolean(typeof password === "string" && password.trim().length >= 6)
       }
     });
+    invalidateAuthUserCache(targetId);
     const updated = await db.prepare(
       `SELECT e.id, e.employee_code, e.full_name, e.email, e.phone, e.role_id, e.is_active, e.last_login_at,
                 r.code as role_code, r.name as role_name
@@ -12759,13 +13227,19 @@ app.use((err, _req, res, _next) => {
 });
 var serverInitPromise = null;
 async function ensureServerInitialized() {
+  if (serverReady) return app;
   if (!serverInitPromise) {
     serverInitPromise = (async () => {
+      serverInitError = null;
       await initDatabase();
       JWT_SECRET = await getOrCreateServerJwtSecret();
+      serverReady = true;
       return app;
     })().catch((err) => {
+      serverReady = false;
+      serverInitError = err instanceof Error ? err.message : String(err);
       serverInitPromise = null;
+      console.error("Database initialization error:", serverInitError);
       throw err;
     });
   }
@@ -12773,7 +13247,6 @@ async function ensureServerInitialized() {
 }
 var server_default = app;
 async function startServer() {
-  await ensureServerInitialized();
   const httpServer = http.createServer(app);
   const distPath = path2.resolve(process.cwd(), "dist");
   const isProdMode = process.env.NODE_ENV === "production" || Boolean(process.argv[1]) && path2.basename(process.argv[1]) === "server.js" && fs2.existsSync(path2.join(distPath, "index.html"));
@@ -12802,6 +13275,7 @@ async function startServer() {
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`SonaGrain Rice Mill ERP running on http://0.0.0.0:${PORT} (${dbEngine}, ${isProdMode ? "production" : "dev"})`);
   });
+  void ensureServerInitialized().catch(() => void 0);
   let shuttingDown = false;
   const handleShutdown = () => {
     if (shuttingDown) return;

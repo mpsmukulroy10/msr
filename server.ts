@@ -1292,6 +1292,7 @@ app.get('/api/v1/master', authenticate, async (req: AuthedRequest, res) => {
 });
 
 app.get('/api/v1/company-settings', async (_req, res) => {
+  res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
   const company = await db.prepare('SELECT * FROM company_settings WHERE id = 1').get();
   res.json({ company });
 });
@@ -1907,6 +1908,7 @@ app.delete('/api/v1/items/:id', authenticate, requirePermission('stock.transfer'
 
 // Product Units Master CRUD
 app.get('/api/v1/product-units', authenticate, async (_req, res) => {
+  res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
   const units = await db
     .prepare(
       `SELECT u.*, (SELECT COUNT(*) FROM items i WHERE i.unit = u.code) as product_count
@@ -2077,6 +2079,7 @@ app.delete('/api/v1/product-units/:id', authenticate, requirePermission('stock.t
 
 // Product Categories Master CRUD
 app.get('/api/v1/product-categories', authenticate, async (_req, res) => {
+  res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
   const categories = await db
     .prepare(
       `SELECT c.*, (SELECT COUNT(*) FROM items i WHERE i.category = c.code) as product_count
@@ -5778,20 +5781,30 @@ async function getEnrichedChatalBatch(chatalId: number): Promise<Record<string, 
     )
     .all(chatalId)) as Array<Record<string, unknown>>;
 
-  const getExpPays = db.prepare(
-    `SELECT cep.*, a.name as account_name, emp.full_name as paid_by_name
-     FROM chatal_expense_payments cep
-     JOIN accounts a ON a.id = cep.account_id
-     LEFT JOIN employees emp ON emp.id = cep.paid_by
-     WHERE cep.expense_id = ?
-     ORDER BY cep.id DESC`
-  );
-  const expenses = await Promise.all(
-    expensesRaw.map(async (exp) => ({
-      ...exp,
-      payment_logs: await getExpPays.all(exp.id as number),
-    }))
-  );
+  const expIds = expensesRaw.map((exp) => Number(exp.id));
+  const expPaysByExp = new Map<number, Array<Record<string, unknown>>>();
+  if (expIds.length > 0) {
+    const placeholders = expIds.map(() => '?').join(',');
+    const allExpPays = (await db
+      .prepare(
+        `SELECT cep.*, a.name as account_name, emp.full_name as paid_by_name
+         FROM chatal_expense_payments cep
+         JOIN accounts a ON a.id = cep.account_id
+         LEFT JOIN employees emp ON emp.id = cep.paid_by
+         WHERE cep.expense_id IN (${placeholders})
+         ORDER BY cep.id DESC`
+      )
+      .all(...expIds)) as Array<Record<string, unknown>>;
+    for (const p of allExpPays) {
+      const eid = Number(p.expense_id);
+      if (!expPaysByExp.has(eid)) expPaysByExp.set(eid, []);
+      expPaysByExp.get(eid)!.push(p);
+    }
+  }
+  const expenses = expensesRaw.map((exp) => ({
+    ...exp,
+    payment_logs: expPaysByExp.get(Number(exp.id)) || [],
+  }));
 
   const dispatches = await db
     .prepare(
@@ -5849,38 +5862,78 @@ async function getEnrichedChatalBatch(chatalId: number): Promise<Record<string, 
     )
     .all(chatalId)) as Array<Record<string, unknown>>;
 
-  const linkedCrushing: Array<Record<string, unknown>> = await Promise.all(
-    linkedCrushingRaw.map(async (cb): Promise<Record<string, unknown>> => {
-      const bid = Number(cb.id);
-      const salesAgg = (await db
+  const crushingBatchIds = linkedCrushingRaw.map((cb) => Number(cb.id));
+  const salesAggByBatch = new Map<number, { rev: number; cogs: number }>();
+  const stockAggByBatch = new Map<number, { unsold_val: number; unsold_kg: number }>();
+  if (crushingBatchIds.length > 0) {
+    const placeholders = crushingBatchIds.map(() => '?').join(',');
+    const batchIdSet = new Set(crushingBatchIds);
+    const [salesAggRows, stockLotRows] = await Promise.all([
+      db
         .prepare(
-          `SELECT COALESCE(SUM(sale_amount), 0) as rev, COALESCE(SUM(cost_amount), 0) as cogs
-           FROM sales_invoice_lot_allocations WHERE batch_id = ?`
+          `SELECT batch_id, COALESCE(SUM(sale_amount), 0) as rev, COALESCE(SUM(cost_amount), 0) as cogs
+           FROM sales_invoice_lot_allocations
+           WHERE batch_id IN (${placeholders})
+           GROUP BY batch_id`
         )
-        .get(bid)) as { rev: number; cogs: number };
-      const stockAgg = (await db
+        .all(...crushingBatchIds) as Promise<Array<{ batch_id: number; rev: number; cogs: number }>>,
+      db
         .prepare(
-          `SELECT COALESCE(SUM(remaining_qty_kg * unit_cost_per_kg), 0) as unsold_val,
-                  COALESCE(SUM(remaining_qty_kg), 0) as unsold_kg
+          `SELECT origin_batch_id, source_type, source_id, remaining_qty_kg, unit_cost_per_kg
            FROM inventory_lots
-           WHERE (origin_batch_id = ? OR (source_type = 'PRODUCTION_OUTPUT' AND source_id = ?)) AND remaining_qty_kg > 0.0001`
+           WHERE (origin_batch_id IN (${placeholders}) OR (source_type = 'PRODUCTION_OUTPUT' AND source_id IN (${placeholders})))
+             AND remaining_qty_kg > 0.0001`
         )
-        .get(bid, bid)) as { unsold_val: number; unsold_kg: number };
-      const extraOverhead =
-        Number(cb.mill_labor_cost || 0) +
-        Number(cb.mill_elec_cost || 0) +
-        Number(cb.mill_fuel_cost || 0) +
-        Number(cb.mill_mach_cost || 0) +
-        Number(cb.mill_pack_cost || 0);
-      return {
-        ...cb,
-        realized_milled_revenue: Number(Number(salesAgg.rev || 0).toFixed(2)),
-        unsold_milled_value: Number(Number(stockAgg.unsold_val || 0).toFixed(2)),
-        unsold_milled_kg: Number(Number(stockAgg.unsold_kg || 0).toFixed(2)),
-        extra_milling_overhead: Number(extraOverhead.toFixed(2)),
-      };
-    })
-  );
+        .all(...crushingBatchIds, ...crushingBatchIds) as Promise<
+        Array<{
+          origin_batch_id: number | null;
+          source_type: string;
+          source_id: number | null;
+          remaining_qty_kg: number;
+          unit_cost_per_kg: number;
+        }>
+      >,
+    ]);
+    for (const row of salesAggRows) {
+      salesAggByBatch.set(Number(row.batch_id), { rev: Number(row.rev || 0), cogs: Number(row.cogs || 0) });
+    }
+    for (const lot of stockLotRows) {
+      const matched = new Set<number>();
+      if (lot.origin_batch_id != null && batchIdSet.has(Number(lot.origin_batch_id))) {
+        matched.add(Number(lot.origin_batch_id));
+      }
+      if (lot.source_type === 'PRODUCTION_OUTPUT' && lot.source_id != null && batchIdSet.has(Number(lot.source_id))) {
+        matched.add(Number(lot.source_id));
+      }
+      const kg = Number(lot.remaining_qty_kg || 0);
+      const val = kg * Number(lot.unit_cost_per_kg || 0);
+      for (const bid of matched) {
+        const cur = stockAggByBatch.get(bid) || { unsold_val: 0, unsold_kg: 0 };
+        cur.unsold_val += val;
+        cur.unsold_kg += kg;
+        stockAggByBatch.set(bid, cur);
+      }
+    }
+  }
+
+  const linkedCrushing: Array<Record<string, unknown>> = linkedCrushingRaw.map((cb): Record<string, unknown> => {
+    const bid = Number(cb.id);
+    const salesAgg = salesAggByBatch.get(bid) || { rev: 0, cogs: 0 };
+    const stockAgg = stockAggByBatch.get(bid) || { unsold_val: 0, unsold_kg: 0 };
+    const extraOverhead =
+      Number(cb.mill_labor_cost || 0) +
+      Number(cb.mill_elec_cost || 0) +
+      Number(cb.mill_fuel_cost || 0) +
+      Number(cb.mill_mach_cost || 0) +
+      Number(cb.mill_pack_cost || 0);
+    return {
+      ...cb,
+      realized_milled_revenue: Number(Number(salesAgg.rev || 0).toFixed(2)),
+      unsold_milled_value: Number(Number(stockAgg.unsold_val || 0).toFixed(2)),
+      unsold_milled_kg: Number(Number(stockAgg.unsold_kg || 0).toFixed(2)),
+      extra_milling_overhead: Number(extraOverhead.toFixed(2)),
+    };
+  });
 
   const resolveLotVal = (l: Record<string, unknown>) =>
     Number(l.weight_pending || 0) === 1
@@ -7146,20 +7199,30 @@ async function getEnrichedProductionBatch(batchId: number): Promise<Record<strin
     )
     .all(batchId)) as Array<Record<string, unknown>>;
 
-  const getExpPayments = db.prepare(
-    `SELECT pep.*, a.name as account_name, emp.full_name as paid_by_name
-     FROM production_expense_payments pep
-     JOIN accounts a ON a.id = pep.account_id
-     LEFT JOIN employees emp ON emp.id = pep.paid_by
-     WHERE pep.expense_id = ?
-     ORDER BY pep.id DESC`
-  );
-  const expenseLogs = await Promise.all(
-    expensesRaw.map(async (exp) => ({
-      ...exp,
-      payment_logs: await getExpPayments.all(exp.id as number),
-    }))
-  );
+  const prodExpIds = expensesRaw.map((exp) => Number(exp.id));
+  const prodExpPaysByExp = new Map<number, Array<Record<string, unknown>>>();
+  if (prodExpIds.length > 0) {
+    const placeholders = prodExpIds.map(() => '?').join(',');
+    const allProdExpPays = (await db
+      .prepare(
+        `SELECT pep.*, a.name as account_name, emp.full_name as paid_by_name
+         FROM production_expense_payments pep
+         JOIN accounts a ON a.id = pep.account_id
+         LEFT JOIN employees emp ON emp.id = pep.paid_by
+         WHERE pep.expense_id IN (${placeholders})
+         ORDER BY pep.id DESC`
+      )
+      .all(...prodExpIds)) as Array<Record<string, unknown>>;
+    for (const p of allProdExpPays) {
+      const eid = Number(p.expense_id);
+      if (!prodExpPaysByExp.has(eid)) prodExpPaysByExp.set(eid, []);
+      prodExpPaysByExp.get(eid)!.push(p);
+    }
+  }
+  const expenseLogs = expensesRaw.map((exp) => ({
+    ...exp,
+    payment_logs: prodExpPaysByExp.get(Number(exp.id)) || [],
+  }));
 
   const expensePaymentReceipts = await db
     .prepare(
@@ -8676,36 +8739,32 @@ app.delete('/api/v1/supplier-bags/:id', authenticate, async (req: AuthedRequest,
 // ---------------------------------------------------------------------------
 app.get('/api/v1/sales-invoices', authenticate, async (req: AuthedRequest, res) => {
   if (rejectPhysicalOnlyUser(req, res)) return;
-  const invoices = await db
-    .prepare(
-      `SELECT s.*, pt.name as customer_name
-       FROM sales_invoices s
-       JOIN parties pt ON pt.id = s.customer_id
-       ORDER BY s.id DESC`
-    )
-    .all() as Array<Record<string, unknown>>;
-
-  const getLines = db.prepare(
-    `SELECT sii.*, i.name as item_name, w.name as warehouse_name
-     FROM sales_invoice_items sii
-     JOIN items i ON i.id = sii.item_id
-     JOIN warehouses w ON w.id = sii.warehouse_id
-     WHERE sii.invoice_id = ?`
-  );
-
-  const returnsRaw = (await db
-    .prepare(
-      `SELECT r.*, r.total_qty_kg as return_qty_kg, r.total_bags as return_bags,
-              si.invoice_no, pt.name as customer_name,
-              a.name as account_name, emp.full_name as created_by_name
-       FROM sales_returns r
-       JOIN sales_invoices si ON si.id = r.invoice_id
-       JOIN parties pt ON pt.id = r.customer_id
-       LEFT JOIN accounts a ON a.id = r.account_id
-       LEFT JOIN employees emp ON emp.id = r.created_by
-       ORDER BY r.id DESC`
-    )
-    .all()) as Array<Record<string, unknown> & { invoice_id: number; items_json?: string }>;
+  const [invoices, returnsRaw] = (await Promise.all([
+    db
+      .prepare(
+        `SELECT s.*, pt.name as customer_name
+         FROM sales_invoices s
+         JOIN parties pt ON pt.id = s.customer_id
+         ORDER BY s.id DESC`
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT r.*, r.total_qty_kg as return_qty_kg, r.total_bags as return_bags,
+                si.invoice_no, pt.name as customer_name,
+                a.name as account_name, emp.full_name as created_by_name
+         FROM sales_returns r
+         JOIN sales_invoices si ON si.id = r.invoice_id
+         JOIN parties pt ON pt.id = r.customer_id
+         LEFT JOIN accounts a ON a.id = r.account_id
+         LEFT JOIN employees emp ON emp.id = r.created_by
+         ORDER BY r.id DESC`
+      )
+      .all(),
+  ])) as [
+    Array<Record<string, unknown>>,
+    Array<Record<string, unknown> & { invoice_id: number; items_json?: string }>,
+  ];
 
   const returnsByInv = new Map<number, Array<Record<string, unknown>>>();
   const returnedByLineId = new Map<number, { qty: number; bags: number }>();
@@ -8741,25 +8800,43 @@ app.get('/api/v1/sales-invoices', authenticate, async (req: AuthedRequest, res) 
     returnsByInv.get(iid)!.push({ ...r, items: parsedItems });
   }
 
-  const enrichedInvoices = await Promise.all(
-    invoices.map(async (inv) => {
-      const lines = (await getLines.all(inv.id as number)) as Array<Record<string, unknown> & { id: number }>;
-      return {
-        ...inv,
-        returned_qty_kg: Number(inv.returned_qty_kg || 0),
-        returned_amount: Number(inv.returned_amount || 0),
-        return_logs: returnsByInv.get(Number(inv.id)) || [],
-        items: lines.map((l) => {
-          const retInfo = returnedByLineId.get(Number(l.id));
-          return {
-            ...l,
-            returned_qty_kg: retInfo?.qty ?? 0,
-            returned_bags: retInfo?.bags ?? 0,
-          };
-        }),
-      };
-    })
-  );
+  const invIds = invoices.map((inv) => Number(inv.id));
+  const linesByInv = new Map<number, Array<Record<string, unknown> & { id: number }>>();
+  if (invIds.length > 0) {
+    const placeholders = invIds.map(() => '?').join(',');
+    const allLines = (await db
+      .prepare(
+        `SELECT sii.*, i.name as item_name, w.name as warehouse_name
+         FROM sales_invoice_items sii
+         JOIN items i ON i.id = sii.item_id
+         JOIN warehouses w ON w.id = sii.warehouse_id
+         WHERE sii.invoice_id IN (${placeholders})`
+      )
+      .all(...invIds)) as Array<Record<string, unknown> & { id: number; invoice_id: number }>;
+    for (const l of allLines) {
+      const iid = Number(l.invoice_id);
+      if (!linesByInv.has(iid)) linesByInv.set(iid, []);
+      linesByInv.get(iid)!.push(l);
+    }
+  }
+
+  const enrichedInvoices = invoices.map((inv) => {
+    const lines = linesByInv.get(Number(inv.id)) || [];
+    return {
+      ...inv,
+      returned_qty_kg: Number(inv.returned_qty_kg || 0),
+      returned_amount: Number(inv.returned_amount || 0),
+      return_logs: returnsByInv.get(Number(inv.id)) || [],
+      items: lines.map((l) => {
+        const retInfo = returnedByLineId.get(Number(l.id));
+        return {
+          ...l,
+          returned_qty_kg: retInfo?.qty ?? 0,
+          returned_bags: retInfo?.bags ?? 0,
+        };
+      }),
+    };
+  });
 
   res.json({
     invoices: enrichedInvoices,
@@ -9491,51 +9568,73 @@ app.get('/api/v1/delivery-challans', authenticate, async (_req: AuthedRequest, r
     customer_name: string;
   }>;
 
-  const getInvLines = db.prepare(
-    `SELECT sii.warehouse_id, w.name as warehouse_name, sii.item_id, i.name as item_name,
-            sii.bag_count, sii.pack_size_kg, sii.qty_kg
-     FROM sales_invoice_items sii
-     JOIN items i ON i.id = sii.item_id
-     JOIN warehouses w ON w.id = sii.warehouse_id
-     WHERE sii.invoice_id = ?
-     ORDER BY sii.id ASC`
-  );
+  const challanInvIds = invoices.map((inv) => Number(inv.id));
+  const invLinesMap = new Map<
+    number,
+    Array<{
+      warehouse_id: number;
+      warehouse_name: string;
+      item_id: number;
+      item_name: string;
+      bag_count: number;
+      pack_size_kg: number;
+      qty_kg: number;
+    }>
+  >();
+  if (challanInvIds.length > 0) {
+    const placeholders = challanInvIds.map(() => '?').join(',');
+    const allChallanLines = (await db
+      .prepare(
+        `SELECT sii.invoice_id, sii.warehouse_id, w.name as warehouse_name, sii.item_id, i.name as item_name,
+                sii.bag_count, sii.pack_size_kg, sii.qty_kg
+         FROM sales_invoice_items sii
+         JOIN items i ON i.id = sii.item_id
+         JOIN warehouses w ON w.id = sii.warehouse_id
+         WHERE sii.invoice_id IN (${placeholders})
+         ORDER BY sii.id ASC`
+      )
+      .all(...challanInvIds)) as Array<{
+      invoice_id: number;
+      warehouse_id: number;
+      warehouse_name: string;
+      item_id: number;
+      item_name: string;
+      bag_count: number;
+      pack_size_kg: number;
+      qty_kg: number;
+    }>;
+    for (const l of allChallanLines) {
+      const iid = Number(l.invoice_id);
+      if (!invLinesMap.has(iid)) invLinesMap.set(iid, []);
+      invLinesMap.get(iid)!.push(l);
+    }
+  }
 
-  const invoiceChallans = await Promise.all(
-    invoices.map(async (inv) => {
-      const lines = (await getInvLines.all(inv.id)) as Array<{
-        warehouse_id: number;
-        warehouse_name: string;
-        item_id: number;
-        item_name: string;
-        bag_count: number;
-        pack_size_kg: number;
-        qty_kg: number;
-      }>;
-      const cleanItems = lines.map((l) => ({
-        warehouse_id: Number(l.warehouse_id),
-        warehouse_name: String(l.warehouse_name || ''),
-        item_id: Number(l.item_id),
-        item_name: String(l.item_name || ''),
-        bag_count: Number(l.bag_count || 0),
-        pack_size_kg: Number(l.pack_size_kg || 0),
-        qty_kg: Number(l.qty_kg || 0),
-      }));
-      return {
-        source_type: 'SALES_INVOICE' as const,
-        source_id: Number(inv.id),
-        challan_no: String(inv.invoice_no),
-        ref_challan_no: '',
-        customer_name: String(inv.customer_name || ''),
-        vehicle_no: String(inv.vehicle_no || ''),
-        qr_code_uid: String(inv.qr_code_uid || ''),
-        created_at: String(inv.created_at || ''),
-        total_bags: cleanItems.reduce((s, x) => s + x.bag_count, 0),
-        total_qty_kg: Number(cleanItems.reduce((s, x) => s + x.qty_kg, 0).toFixed(3)),
-        items: cleanItems,
-      };
-    })
-  );
+  const invoiceChallans = invoices.map((inv) => {
+    const lines = invLinesMap.get(Number(inv.id)) || [];
+    const cleanItems = lines.map((l) => ({
+      warehouse_id: Number(l.warehouse_id),
+      warehouse_name: String(l.warehouse_name || ''),
+      item_id: Number(l.item_id),
+      item_name: String(l.item_name || ''),
+      bag_count: Number(l.bag_count || 0),
+      pack_size_kg: Number(l.pack_size_kg || 0),
+      qty_kg: Number(l.qty_kg || 0),
+    }));
+    return {
+      source_type: 'SALES_INVOICE' as const,
+      source_id: Number(inv.id),
+      challan_no: String(inv.invoice_no),
+      ref_challan_no: '',
+      customer_name: String(inv.customer_name || ''),
+      vehicle_no: String(inv.vehicle_no || ''),
+      qr_code_uid: String(inv.qr_code_uid || ''),
+      created_at: String(inv.created_at || ''),
+      total_bags: cleanItems.reduce((s, x) => s + x.bag_count, 0),
+      total_qty_kg: Number(cleanItems.reduce((s, x) => s + x.qty_kg, 0).toFixed(3)),
+      items: cleanItems,
+    };
+  });
 
   const paddySales = (await db
     .prepare(
@@ -9785,26 +9884,48 @@ app.get('/api/v1/qr/registry', authenticate, async (req: AuthedRequest, res) => 
 // 12. Cash, Bank & Double-Entry Accounting
 // ---------------------------------------------------------------------------
 app.get('/api/v1/accounting', authenticate, requirePermission('accounting.view'), async (_req, res) => {
-  const accounts = await db.prepare('SELECT * FROM accounts ORDER BY account_code ASC').all();
-  const payments = await db
-    .prepare(
-      `SELECT pay.*, pt.name as party_name, pt.party_code, pt.party_type, a.name as account_name
-       FROM payments pay
-       JOIN parties pt ON pt.id = pay.party_id
-       JOIN accounts a ON a.id = pay.account_id
-       ORDER BY pay.id DESC LIMIT 200`
-    )
-    .all();
-  const entries = await db.prepare('SELECT * FROM journal_entries ORDER BY id DESC LIMIT 150').all() as Array<Record<string, unknown>>;
-  const getLines = db.prepare(
-    `SELECT jl.account_id, jl.debit, jl.credit, a.account_code, a.name as account_name
-     FROM journal_lines jl
-     JOIN accounts a ON a.id = jl.account_id
-     WHERE jl.journal_entry_id = ?`
-  );
-  const enrichedEntries = await Promise.all(
-    entries.map(async (e) => ({ ...e, lines: await getLines.all(e.id as number) }))
-  );
+  const [accounts, payments, entries] = (await Promise.all([
+    db.prepare('SELECT * FROM accounts ORDER BY account_code ASC').all(),
+    db
+      .prepare(
+        `SELECT pay.*, pt.name as party_name, pt.party_code, pt.party_type, a.name as account_name
+         FROM payments pay
+         JOIN parties pt ON pt.id = pay.party_id
+         JOIN accounts a ON a.id = pay.account_id
+         ORDER BY pay.id DESC LIMIT 200`
+      )
+      .all(),
+    db.prepare('SELECT * FROM journal_entries ORDER BY id DESC LIMIT 150').all(),
+  ])) as [unknown[], unknown[], Array<Record<string, unknown>>];
+
+  const entryIds = entries.map((e) => Number(e.id));
+  const linesByEntry = new Map<number, Array<Record<string, unknown>>>();
+  if (entryIds.length > 0) {
+    const placeholders = entryIds.map(() => '?').join(',');
+    const allLines = (await db
+      .prepare(
+        `SELECT jl.journal_entry_id, jl.account_id, jl.debit, jl.credit, a.account_code, a.name as account_name
+         FROM journal_lines jl
+         JOIN accounts a ON a.id = jl.account_id
+         WHERE jl.journal_entry_id IN (${placeholders})`
+      )
+      .all(...entryIds)) as Array<Record<string, unknown>>;
+    for (const l of allLines) {
+      const jeid = Number(l.journal_entry_id);
+      if (!linesByEntry.has(jeid)) linesByEntry.set(jeid, []);
+      linesByEntry.get(jeid)!.push({
+        account_id: l.account_id,
+        debit: l.debit,
+        credit: l.credit,
+        account_code: l.account_code,
+        account_name: l.account_name,
+      });
+    }
+  }
+  const enrichedEntries = entries.map((e) => ({
+    ...e,
+    lines: linesByEntry.get(Number(e.id)) || [],
+  }));
   res.json({
     accounts,
     payments,

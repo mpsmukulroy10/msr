@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -28,23 +28,53 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { AccountingPartiesModule } from './components/AccountingPartiesModule';
-import { AdminReportsModule, type AdminSubTab } from './components/AdminReportsModule';
-import { DashboardModule } from './components/DashboardModule';
-import { InventoryModule } from './components/InventoryModule';
+import type { AdminSubTab } from './components/AdminReportsModule';
 import { LoginView } from './components/LoginView';
 import { SETTLE_EASE, TabTransition } from './components/MotionPrimitives';
-import { PartiesDirectoryPage } from './components/PartiesDirectoryPage';
-import { ProcurementModule } from './components/ProcurementModule';
-import { ProductCategoriesPage } from './components/ProductCategoriesPage';
-import { ProductionModule } from './components/ProductionModule';
-import { ProductsPage } from './components/ProductsPage';
-import { ProductUnitsPage } from './components/ProductUnitsPage';
 import { OfflineIndicator, PWAInstallButton, SyncQueueDrawer } from './components/PWAControls';
-import { SalesModule } from './components/SalesModule';
-import { SupplierBagLedgerPanel } from './components/SupplierBagLedgerPanel';
-import { WarehousesPage } from './components/WarehousesPage';
-import { WeighbridgeQrModule } from './components/WeighbridgeQrModule';
+
+const AccountingPartiesModule = lazy(() =>
+  import('./components/AccountingPartiesModule').then((m) => ({ default: m.AccountingPartiesModule }))
+);
+const AdminReportsModule = lazy(() =>
+  import('./components/AdminReportsModule').then((m) => ({ default: m.AdminReportsModule }))
+);
+const DashboardModule = lazy(() =>
+  import('./components/DashboardModule').then((m) => ({ default: m.DashboardModule }))
+);
+const InventoryModule = lazy(() =>
+  import('./components/InventoryModule').then((m) => ({ default: m.InventoryModule }))
+);
+const PartiesDirectoryPage = lazy(() =>
+  import('./components/PartiesDirectoryPage').then((m) => ({ default: m.PartiesDirectoryPage }))
+);
+const ProcurementModule = lazy(() =>
+  import('./components/ProcurementModule').then((m) => ({ default: m.ProcurementModule }))
+);
+const ProductCategoriesPage = lazy(() =>
+  import('./components/ProductCategoriesPage').then((m) => ({ default: m.ProductCategoriesPage }))
+);
+const ProductionModule = lazy(() =>
+  import('./components/ProductionModule').then((m) => ({ default: m.ProductionModule }))
+);
+const ProductsPage = lazy(() =>
+  import('./components/ProductsPage').then((m) => ({ default: m.ProductsPage }))
+);
+const ProductUnitsPage = lazy(() =>
+  import('./components/ProductUnitsPage').then((m) => ({ default: m.ProductUnitsPage }))
+);
+const SalesModule = lazy(() =>
+  import('./components/SalesModule').then((m) => ({ default: m.SalesModule }))
+);
+const SupplierBagLedgerPanel = lazy(() =>
+  import('./components/SupplierBagLedgerPanel').then((m) => ({ default: m.SupplierBagLedgerPanel }))
+);
+const WarehousesPage = lazy(() =>
+  import('./components/WarehousesPage').then((m) => ({ default: m.WarehousesPage }))
+);
+const WeighbridgeQrModule = lazy(() =>
+  import('./components/WeighbridgeQrModule').then((m) => ({ default: m.WeighbridgeQrModule }))
+);
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { useI18n } from './i18n/I18nContext';
 import { getActiveCompanySettings, setActiveCompanySettings } from './utils/companySettings';
@@ -1017,6 +1047,14 @@ export default function App() {
 
         <main className="flex-1 p-3 sm:p-6 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto">
           <TabTransition tabKey={activeTab}>
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-20 text-xs text-slate-500 dark:text-slate-400">
+                <RefreshCw className="w-4 h-4 mr-2 animate-spin text-amber-600" />
+                <span>{lang === 'bn' ? 'মডিউল লোড হচ্ছে...' : 'Loading module...'}</span>
+              </div>
+            }
+          >
           {activeTab === 'dashboard' && (
             <DashboardModule
               data={dashboard}
@@ -1198,6 +1236,7 @@ export default function App() {
               onNotify={notify}
             />
           )}
+          </Suspense>
           </TabTransition>
         </main>
       </div>
